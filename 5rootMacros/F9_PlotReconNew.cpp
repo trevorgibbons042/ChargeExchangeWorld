@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "FitCore.h"
+#include "PhiErrFits.h"
 #include "CutFiles.h"
 #include <map>
 #include <fstream>
@@ -27,7 +28,7 @@
 // every cut writes cuts.txt and scan_stats.csv to plots/10_BDTcuts/scan_csv/BDT<cut>/ (F10_BDTCuts.cpp plots the csv files); only the cut whose total recon fit P (pAll) is closest to the true P (PPValue) is run again (mode 42 + its index) into plots/10_BDTcuts/1_BDT<cut>/ with the CE, CE + CE mix and total recon phi fits. No variable plots.
 namespace {
 struct NewRow {
-    double tubeX0, tubeY0, tubeZ0, tubeX1, tubeY1, tubeZ1, thMin, thMax, phHalf, th2Min, th2Max, ph2Half, outTheta, outDTheta, outPhi, outDPhi, thetaRelND, phiRelND, impactD, r2D, resDRms, zdcKEAllD, bdt;
+    double tubeX0, tubeY0, tubeZ0, tubeX1, tubeY1, tubeZ1, thMin, thMax, phHalf, th2Min, th2Max, ph2Half, outTheta, outDTheta, outPhi, outDPhi, thetaRelND, phiRelND, phiRelN, impactD, r2D, resDRms, zdcKEAllD, bdt;
     int eventID, trackNo, nRecoEv, nMaxPlane, nTrackerHits, nPlanesHit, nPlanesUsed, evClass, nCEUsed, nOtherUsed, nProtonUsed, nPionUsed, nKaonUsed, nNucleusUsed, nCEPart, nOtherPart, nCEReco, nOtherReco;
 };
 struct NewVar {
@@ -95,7 +96,7 @@ void F9_PlotReconNew(){
         std::ifstream pf("cuts/tmva_prescale.txt");
         if (!(pf >> tmvaEvery) || tmvaEvery < 1){tmvaEvery = 1; Warning("F9_PlotReconNew", "no cuts/tmva_prescale.txt (rerun TmvaSplit.cpp): the BDT cut folders keep the events the BDT trained on");}
     }
-    std::vector<std::string> colNames = {"outTheta", "outDTheta", "outPhi", "outDPhi", "thetaRelND", "phiRelND", "impactD", "r2D", "resDRms", "zdcKEAllD", "nPlanesUsed", "evClass", "nCEUsed", "nOtherUsed", "nProtonUsed", "nPionUsed", "nKaonUsed", "nNucleusUsed", "nMaxChargedPerPlaneEv", "nTrackerHitsEv", "nPlanesHitEv", "thetaRelNDMin", "thetaRelNDMax", "phiRelNDHalf", "thetaRelNDBMin", "thetaRelNDBMax", "phiRelNDBHalf", "fEvent", "tubeX0", "tubeY0", "tubeZ0", "tubeX1", "tubeY1", "tubeZ1", "trackNo", "nCEPartEv", "nOtherPartEv", "nCERecoEv", "nOtherRecoEv"};
+    std::vector<std::string> colNames = {"outTheta", "outDTheta", "outPhi", "outDPhi", "thetaRelND", "phiRelND", "impactD", "r2D", "resDRms", "zdcKEAllD", "nPlanesUsed", "evClass", "nCEUsed", "nOtherUsed", "nProtonUsed", "nPionUsed", "nKaonUsed", "nNucleusUsed", "nMaxChargedPerPlaneEv", "nTrackerHitsEv", "nPlanesHitEv", "thetaRelNDMin", "thetaRelNDMax", "phiRelNDHalf", "thetaRelNDBMin", "thetaRelNDBMax", "phiRelNDBHalf", "fEvent", "tubeX0", "tubeY0", "tubeZ0", "tubeX1", "tubeY1", "tubeZ1", "trackNo", "nCEPartEv", "nOtherPartEv", "nCERecoEv", "nOtherRecoEv", "phiRelN"};
     if (haveBdt) colNames.push_back("entryNo"); // the entry number of the row in AnglesRaw, the key of bdtByEntry
     // one multithreaded pass over AnglesRaw (ForEachRowMT, TreeColumns.h): each row writes its own rows[entryNo], so no column vectors sit in memory next to rows
     // (reading groups of 9 columns in chunks of 40M entries took about 15 passes at 100M rows, 35 at 272M, each with a JIT entryNo filter)
@@ -145,7 +146,8 @@ void F9_PlotReconNew(){
                 case 36: x.nOtherPart = (int)v; break;
                 case 37: x.nCEReco = (int)v; break;
                 case 38: x.nOtherReco = (int)v; break;
-                case 39: x.bdt = bdtByEntry[(size_t)v]; break; // only there with haveBdt (entryNo is the last column)
+                case 39: x.phiRelN = v; break; // the true position fit phi of the track in the est neutron frame (the block miss of PhiErrFits.h)
+                case 40: x.bdt = bdtByEntry[(size_t)v]; break; // only there with haveBdt (entryNo is the last column)
                 }
         }
     });
@@ -340,7 +342,7 @@ void F9_PlotReconNew(){
         // the whole-event cuts of this folder (passes) and the fit sample, applied to the rows in memory; the phi spike at 0 is left out and theta must exist (NAN fails)
         const auto inFit = [&](const NewRow& x, int sample){
             const double ph = x.phiRelND * rad;
-            return (sample == 0 ? x.evClass == 0 : x.evClass <= sample) && passes(x) && ph > kBlockPhiLo && ph < kBlockPhiHi && x.thetaRelND == x.thetaRelND;
+            return (sample == 0 ? x.evClass == 0 : x.evClass <= sample) && passes(x) && BlockPhiKept(ph) && x.thetaRelND == x.thetaRelND;
         };
         const auto aeffOf = [&](const NewRow& x){return AEffInOf(x.thetaRelND * rad, x.thMin, x.thMax, x.th2Min, x.th2Max, apScale);}; // A_eff of a row and of its two est neutron theta ranges
         c.SetLogy(false); // the canvas still has the log scale of the plot before
@@ -350,6 +352,7 @@ void F9_PlotReconNew(){
         // The CE sample is fitted at the actual CE angle (ChargeExchange_values: the true phi and theta of the CE proton in the true neutron frame, CEPHI_NEUFRAME) and its own LastAP, not at the recon angle in the est neutron frame:
         // the events are the CE recon events that pass this folder's cuts (evClass 0 and cutExpr, matched by fEvent), only the angle of each is the true one. The rows go to a small file so Columns reads them on all the threads.
         double smearBias = 0; // the signed A_eff bias of the recon theta: the CE recon events of this folder, mean AP at the recon block theta minus mean AP at the true CE theta; it is corrected in A_eff and P of the two recon fits and quoted apart from the uncertainty (the CE fit uses the true angle)
+        double budgetP = 0, budgetSyst = NAN; // the P of the plain unbinned fit and the syst of the budget (PErrorBudget.cpp), for the syst of the avgcos pages
         std::string budgetText; // P +- stat +- syst of the total recon fit of 6_megaCut, from PErrorBudget.cpp (plots/11_errorBudget, run before F9 by plot.sh); empty without it, the plot keeps the P of its own fit
         if (mega){
             std::ifstream bin("plots/11_errorBudget/P_result.csv");
@@ -361,6 +364,7 @@ void F9_PlotReconNew(){
                 const double v = atof(bl.substr(k2 + 1, k3 - k2 - 1).c_str());
                 if (q == "P"){bp = v; got |= 1;} else if (q == "sigma_stat"){bs = v; got |= 2;} else if (q == "delta_syst"){bd = v; got |= 4;}
             }
+            if (got == 7){budgetP = bp; budgetSyst = bd;}
             if (got == 7) budgetText = Form("P = %.3f #pm %.3f (stat) #pm %.3f (syst)", bp, bs, bd);
             else Warning("F9_PlotReconNew", "no plots/11_errorBudget/P_result.csv (run PErrorBudget.cpp first): the total recon fit plot keeps its own P error");
         }
@@ -508,20 +512,21 @@ void F9_PlotReconNew(){
                 const PFit uf = UnbinnedP(phF, aF, kBlockPhiLo, kBlockPhiHi, nullptr, true, &q1, &q2);
                 pFitV[s] = uf.p; eFitV[s] = uf.err; pRawV[s] = uf.pRaw;
                 statV[s] = uf.errFit; // statistics: the likelihood (the spread of AP over the tracks is not a random error)
-                systV[s] = std::sqrt(uf.errABeam * uf.errABeam + uf.errARange * uf.errARange + uf.errAModel * uf.errAModel + uf.biasPhi * uf.biasPhi); // beam, est neutron theta range, model coefficients and the size of the phi range dilution, as on the phi fit pages
+                systV[s] = SplitPErr(uf).syst; // the same split as the phi fit pages (FitCore.h SplitPErr): theta ranges both, beam, model coefficients and A stat; the phi dilution is corrected in P, not an error
             }
+            if (nFit[2] >= 10 && std::fabs(eFitV[2] - std::sqrt(statV[2] * statV[2] + systV[2] * systV[2])) > 0.01 * eFitV[2]) printf("WARNING scan_stats errAll %.6f differs from sqrt(statAll^2 + systAll^2) %.6f by more than 1 percent (%s)\n", eFitV[2], std::sqrt(statV[2] * statV[2] + systV[2] * systV[2]), statDir.c_str());
             std::ofstream scan(statDir + "/scan_stats.csv");
             scan.precision(10); // counts of millions and 250M neutrons stay whole numbers
             scan << "nBlocks,TotalNeutrons,PPValue,nCETrue,sAll,bAll,nS,nB,meanA,nFitCEMix,pCEMix,errCEMix,nFitAll,pAll,errAll,nFitCE,pCE,errCE,sCEOnly,nCEOnly,meanACEOnly,pRawAll,pRawCE,statAll,systAll,statCE,systCE,sigmaDPhi,nDPhi\n"; // sigmaDPhi, nDPhi (the last two columns): std dev in degrees of recon phi minus true CE phi of the CE only tracks in the cuts, and their number; // statAll, systAll, statCE, systCE (the last four columns): errAll and errCE split into the statistics and the systematic part as printed on the phi fit pages; pRawAll, pRawCE are the P of the total recon and CE fits before the bias correction (pAll, pCE are corrected); // sCEOnly, nCEOnly, meanACEOnly (CE only tracks, evClass 0) are after the CE fit columns; the CE columns are last so older readers (PlotBlockScan.cpp reads the first 15, columns 16 to 18 only if present) still work
             scan << settings.at("nBlocks") << "," << settings.at("TotalNeutrons") << "," << settings.at("PPValue") << "," << byEvent.size() << "," << sAll << "," << bAll << "," << nS << "," << nB << "," << (nA > 0 ? sumA / nA : 0.0) << ","
                  << nFit[1] << "," << pFitV[1] << "," << eFitV[1] << "," << nFit[2] << "," << pFitV[2] << "," << eFitV[2] << "," << nFit[0] << "," << pFitV[0] << "," << eFitV[0] << "," << s0All << "," << n0 << "," << (nA0 > 0 ? sumA0 / nA0 : 0.0) << "," << pRawV[2] << "," << pRawV[0] << "," << statV[2] << "," << systV[2] << "," << statV[0] << "," << systV[0] << "," << (nD > 1 ? std::sqrt(std::max(0.0, sD2 / nD - (sD / nD) * (sD / nD))) : 0.0) << "," << nD << "\n";
         }
-        if (bdtMode && mode == 41 && !scanOnly){ // every BDT cut is scanned: the cut with the total recon P (pAll) closest to the true P gets its fit pdfs
-            int best = -1; double bestDiff = 1e300;
+        if (bdtMode && mode == 41 && !scanOnly){ // every BDT cut is scanned: the cut with the smallest total recon P error (eAll) gets its fit pdfs, not the one closest to the true P (review/round1/C_referee.md finding 5)
+            int best = -1; double bestErr = 1e300;
             for (int j = 0; j < 36; j++){
                 CutRow r;
                 if (!ReadCutRow(Form("plots/10_BDTcuts/scan_csv/BDT%.2f/scan_stats.csv", (-50 + 2 * j) / 100.0), r) || r.nFitAll < 10) continue; // no total recon fit
-                if (std::fabs(r.pAll - r.ppv) < bestDiff){bestDiff = std::fabs(r.pAll - r.ppv); best = j;}
+                if (r.eAll > 0 && r.eAll < bestErr){bestErr = r.eAll; best = j;}
             }
             if (best >= 0) modes.push_back(42 + best);
         }
@@ -564,8 +569,31 @@ void F9_PlotReconNew(){
             }
         }
         if (scanOnly || (bdtMode && !bdtFull)) continue; // the plots below are not wanted
+        // avgcos and chi2_2d fits (PhiErrFits.h) of the CE recon tracks (k = 0) and the total recon tracks (k = 2) at the block angle in the est neutron frame, with the phi error of every track: the est n range half width and the block miss
+        // (|block phi - true position fit phi|), and for the CE recon tracks the est n phi - true n phi of the sim for the horizontal bar of every theta slice. The syst is the one of the budget (total recon of 6_megaCut only), else the pages show the stat error.
+        const auto phiErrPages = [&](int k){
+            std::vector<PhiTrackIn> trk; AMean aM, aCE; // aCE: the A of the CE fit at the true angle (LastAP of the CE recon tracks), the A_avg of 1_phiBlock_cosfit_CE.pdf
+            for (const NewRow& x : rows){
+                if (!inFit(x, k)) continue;
+                const AEffIn e = aeffOf(x);
+                aM.Add(e.a, e.a1lo, e.a1hi, e.a2lo, e.a2hi);
+                double b = 0, dT = 0; bool hasT = false;
+                if (std::isfinite(x.phiRelN)) b = std::fabs(std::remainder((x.phiRelND - x.phiRelN), 2.0 * M_PI));
+                if (x.evClass == 0){const auto it = byEvent.find((long long)x.eventID); if (it != byEvent.end()){hasT = true; dT = x.phiRelND * rad - ce[1][it->second]; if (k == 0) aCE.Add(ce[3][it->second]);}}
+                trk.push_back({x.phiRelND * rad, x.thetaRelND * rad, e.a, std::isfinite(x.phHalf) ? x.phHalf : 0.0, b, dT, hasT});
+            }
+            if (trk.size() < 10) return;
+            aM.smearBias = smearBias;
+            const double A0 = k == 0 ? aCE.Corrected() : aM.Corrected(), errA = k == 0 ? aCE.Err() : aM.Err(), pTrue = settings.at("PPValue");
+            const double syst = mega && k == 2 ? budgetSyst : NAN;
+            const std::string what = std::string(sampleName[k]) + " at the recon block angle" + cutText; // cutText starts with ", "
+            const std::string base = Form("%s/2_phi_cosfit/%d_phiBlock_cosfit_%s", dir.c_str(), k + 1, sampleFile[k]);
+            Chi2CellPages(trk, base + "_chi2_2d.pdf", what, A0, errA, pTrue, syst);
+            AvgCosPages(trk, base + "_avgcos.pdf", what, A0, errA, pTrue, syst, budgetP);
+        };
         for (int k = 0; k < (mega || bdtFull ? 3 : 2); k++){
             number++;
+            if ((k == 0 || k == 2) && (!bdtMode || bdtFull)) phiErrPages(k);
             const std::string phiHist = Form("hPhiNew_%d_%d", mode, k), phiPdf = Form("%s/2_phi_cosfit/%d_phiBlock_cosfit_%s.pdf", dir.c_str(), k + 1, sampleFile[k]);
             if (k == 0 && ceT){
                 // the CE recon events of this folder at the true CE angle: the columns go straight to PhiCosFit (phi, theta, LastAP), no temporary file

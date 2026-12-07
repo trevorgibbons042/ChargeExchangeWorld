@@ -27,6 +27,9 @@ private:
     G4GenericMessenger *fCEMessenger;
     static G4bool otherPhysics; //false (default) inactivates electromagnetic, hadronic and decay processes each run, only neutronChargeExNP stays on, /CE/otherPhysics true keeps the full list
     static G4bool noFTFNeutronCE; //true turns off neutron quark exchange inside FTF, /CE/noFTFNeutronCE, static like APScale
+    static G4bool hydrogenOnly; //true lets only hydrogen targets charge exchange (display only, one p* so one lab angle for a fixed theta), /CE/hydrogenOnly, keep false for real runs
+    static G4double fixedTheta; //CM scattering angle in rad given to every CE event, 0 = sampled as usual, /CE/fixedTheta, display only, keep it 0 for real runs
+    static G4double thetaScale; //multiplies 1 - cos(theta) of the CE scattering (so theta by about sqrt of it at small angles), /CE/thetaScale, 1 = regular, display only, keep it 1 for real runs
     static G4double APScale; //multiplies the analyzing power (clamped at -1.0), /CE/APScale, static so worker threads read the master's value
 };
 

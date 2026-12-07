@@ -1,6 +1,11 @@
 #include <TFile.h>
 #include <TChain.h>
 #include <TTree.h>
+#include <TEntryList.h>
+#include <TGaxis.h>
+#include <TH2F.h>
+#include <TEllipse.h>
+#include <TColor.h>
 #include <TCanvas.h>
 #include <TPad.h>
 #include <TH1F.h>
@@ -17,11 +22,14 @@
 #include <array>
 #include <cmath>
 #include <map>
+#include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "../FitCore.h"
 #include "../TreeColumns.h"
+#include "../CeTracks.h"
 
 // Troubleshooting plot of the vertex tube of ReconAngleAll.cpp (the tube* and *N branches of AnglesRaw). Not part of run_all.sh or plot.sh: run it by hand from a run folder, after ReconAngleAll. The copy steps leave debug/ out, so copy 5rootMacros/debug/ into the run folder as debug/ (the ../FitCore.h includes then find the headers of the run folder), or run it by its path from the run folder with the macros in 5rootMacros/.
 //   root -l -b -q 'PlotTubeDebug.cpp'                    two example CE events (different tube blocks, 5+ tracker hits)
@@ -34,16 +42,61 @@
 // The tracker block hits of an event from the raw TrackerHitsAll (every charged track that entered a tracker): u = block position (fDx for a = 0, fDy for a = 1) at z = fDz.
 // ut, zt: the same hits at their true position (fX or fY at fZ).
 // All the picked events are read in one pass over TrackerHitsAll on all threads (TubeHitsLoad, Columns), then TubeHits only looks them up. A TTree::Draw per track and axis scanned the whole chain on one thread each time.
-typedef std::array<std::vector<double>, 6> HitCols; // fDx, fDy, fDz, fX, fY, fZ
+typedef std::array<std::vector<double>, 8> HitCols; // fDx, fDy, fDz, fX, fY, fZ, ParentID, TrackID
 static std::map<int, HitCols>& HitCache(){static std::map<int, HitCols> c; return c;}
+static std::map<int, std::set<int>>& CeSet(){static std::map<int, std::set<int>> c; return c;} // event -> track IDs of the CE neutrons (CarbonCeTracks); a hit is a CE proton when its ParentID is in the set
 static void TubeHitsLoad(TChain& pi, const std::vector<int>& events){
     std::string filter;
     for (const int e : events) filter += (filter.empty() ? "" : "||") + std::string("fEvent==") + std::to_string(e);
-    const auto c = Columns(&pi, {"fEvent", "fDx", "fDy", "fDz", "fX", "fY", "fZ"}, "boundaryType==0&&(" + filter + ")");
+    const auto c = Columns(&pi, {"fEvent", "fDx", "fDy", "fDz", "fX", "fY", "fZ", "ParentID", "TrackID"}, "boundaryType==0&&(" + filter + ")");
     for (size_t i = 0; i < c[0].size(); i++){
         HitCols& h = HitCache()[(int)c[0][i]];
-        for (int k = 0; k < 6; k++) h[k].push_back(c[1 + k][i]);
+        for (int k = 0; k < 8; k++) h[k].push_back(c[1 + k][i]);
     }
+}
+// the tracks of the event: the hits of each track ID (z, block position u) sorted by z, so a line through them runs from the first to the last hit. ce: the track is a CE proton (ParentID in CeSet)
+struct HitTrack {bool ce; std::vector<std::array<double, 2>> pts;};
+static std::vector<HitTrack> TubeTracks(int ev, int a){
+    std::vector<HitTrack> out;
+    const auto it = HitCache().find(ev); if (it == HitCache().end()) return out;
+    const auto ce = CeSet().find(ev);
+    std::map<int, HitTrack> byId;
+    for (size_t j = 0; j < it->second[2].size(); j++){
+        HitTrack& tr = byId[(int)it->second[7][j]];
+        if (ce != CeSet().end() && ce->second.count((int)it->second[6][j])) tr.ce = true;
+        tr.pts.push_back({it->second[2][j], it->second[a][j]});
+    }
+    for (auto& kv : byId){std::sort(kv.second.pts.begin(), kv.second.pts.end()); out.push_back(kv.second);}
+    return out;
+}
+// true when the event has at least one non-CE track with 2+ hits and none of them touches the CE track. A non-CE track touches when its first hit (lowest z) lies within touchMm in x and y of a CE hit in the same plane:
+// the other tracks are mostly secondaries born at the CE proton's hits, and their lines then fan out from the CE dots.
+static bool TubeOtherNotTouching(int ev, double touchMm){
+    const auto it = HitCache().find(ev); if (it == HitCache().end()) return false;
+    const auto ce = CeSet().find(ev);
+    const HitCols& h = it->second;
+    std::map<int, std::vector<size_t>> byId;
+    std::vector<size_t> ceHits;
+    for (size_t j = 0; j < h[2].size(); j++){
+        if (ce != CeSet().end() && ce->second.count((int)h[6][j])) ceHits.push_back(j);
+        else byId[(int)h[7][j]].push_back(j);
+    }
+    int nOther = 0;
+    for (const auto& kv : byId){
+        if (kv.second.size() < 2) continue;
+        nOther++;
+        size_t first = kv.second[0];
+        for (const size_t j : kv.second) if (h[2][j] < h[2][first]) first = j;
+        for (const size_t c : ceHits) if (std::fabs(h[2][c] - h[2][first]) < 1.0 && std::hypot(h[0][c] - h[0][first], h[1][c] - h[1][first]) < touchMm) return false;
+    }
+    return nOther > 0;
+}
+// the hits of the CE protons of the event (children of a CE neutron), at the block position
+static void TubeCEHits(int ev, int a, std::vector<double>& u, std::vector<double>& z){
+    u.clear(); z.clear();
+    const auto it = HitCache().find(ev); const auto ce = CeSet().find(ev);
+    if (it == HitCache().end() || ce == CeSet().end()) return;
+    for (size_t j = 0; j < it->second[2].size(); j++) if (ce->second.count((int)it->second[6][j])){u.push_back(it->second[a][j]); z.push_back(it->second[2][j]);}
 }
 static void TubeHits(int ev, int a, std::vector<double>& u, std::vector<double>& z, std::vector<double>& ut, std::vector<double>& zt){
     u.clear(); z.clear(); ut.clear(); zt.clear();
@@ -52,14 +105,21 @@ static void TubeHits(int ev, int a, std::vector<double>& u, std::vector<double>&
     u = it->second[a]; z = it->second[2]; ut = it->second[3 + a]; zt = it->second[5];
 }
 
-void PlotTubeDebug(int event = -1, int nTracks = 2, int minHits = 5){
+void PlotTubeDebug(int event = -1, int nTracks = 2, int minHits = 5, bool plain = false){ // plain: no legend, no CE highlight (the CE track is drawn like the others, no ring, no block-position fit), pdf name gets _plain
     ROOT::EnableImplicitMT(NThreads());
     const auto s = ReadSettings();
     const StackLayout layout = StackZ(s);
     const double half = s.at("CarbonThickness") * 500.0, zdc = StackZ(s).zdcFront; // z of the ZDC front face
-    const double zStart = s.count("zdcFrontZ") && s.count("blockRegion") ? zdc - s.at("blockRegion") * 1000.0 : 0.0; // the full view starts where the block region does (the gun is at z = 0, the drift before the region is empty)
+    const double zStart = layout.blockZ.front() - half; // the full view runs from the front face of the first carbon block to the back of the last tracker plane (zEnd)
     const double rad2d = 180.0 / M_PI;
     constexpr double kTubeSigmas = 2.0; // the tube radius is this many sigma of the fit, the same number as kTubeSigmas in ReconAngleAll.cpp
+    constexpr double kTrackerMm = 0.5;  // thickness of a tracker plane in the sim (z, mm), drawn to scale
+    constexpr double kTouchMm = 10.0;   // an other track touches the CE track when its first hit is this close (x, y, same plane) to a CE hit
+    const int kCeBlue = TColor::GetColor("#0072B2"); // the CE track and its fit, Okabe-Ito blue (colour blind friendly)
+    const double zEnd = layout.planeZ.back() + kTrackerMm / 2; // the back of the last tracker plane
+    constexpr double kBeamSigmaX = 0.0055, kBeamSigmaY = 0.003, kBeamSigmaZ = 15.0; // beam spot sigma (mm), the same numbers as in ReconAngleAll.cpp
+    constexpr double kBeamDiv = 0.001; // beam divergence of the gun, gaussian sigma 1 mrad in x and in y (5generator.cc, randPAngle)
+    CarbonCeTracks(layout.blockZ, half, zdc, CeSet(), "PlotTubeDebug"); // false = no highlight of the CE protons
 
     TFile fa("cuts/cut_angles_all.root");
     TTree* t = (TTree*)fa.Get("AnglesRaw");
@@ -68,9 +128,9 @@ void PlotTubeDebug(int event = -1, int nTracks = 2, int minHits = 5){
     TChain pi("TrackerHitsAll");
     pi.Add("output0_t*.root");
 
-    int fromCE, evn, blk, nh;
+    int fromCE, evCl, evn, blk, nh; // evCl: evClass of the track, 0 = every hit of the fit is a CE proton (CE only), 1 = CE and other particles (CE mix), 2 = no CE hit
     double z0, z1, x0, y0, x1, y1, rad, xv, yv, zv, x0D, bxD, y0D, byD, thLo, thHi, phMid, phHalf;
-    t->SetBranchAddress("isFromCE", &fromCE); t->SetBranchAddress("fEvent", &evn);
+    t->SetBranchAddress("isFromCE", &fromCE); t->SetBranchAddress("evClass", &evCl); t->SetBranchAddress("fEvent", &evn);
     t->SetBranchAddress("tubeBlock", &blk); t->SetBranchAddress("nHits", &nh);
     t->SetBranchAddress("tubeZ0", &z0); t->SetBranchAddress("tubeZ1", &z1); t->SetBranchAddress("tubeX0", &x0); t->SetBranchAddress("tubeY0", &y0);
     t->SetBranchAddress("tubeX1", &x1); t->SetBranchAddress("tubeY1", &y1); t->SetBranchAddress("tubeRadius", &rad);
@@ -80,12 +140,13 @@ void PlotTubeDebug(int event = -1, int nTracks = 2, int minHits = 5){
 
     // the true neutron direction at the CE: fEvent -> direction of the last CE row of the event
     std::map<int, std::array<double, 3>> nDir;
+    std::map<int, double> ceZ; // fEvent -> z of the CE (the true vertex, ChargeExchange_values fZ). AnglesRaw zVertexOut sits 25 mm behind the block (the tracker plane), so it cannot tell a vertex inside a block
     if (TFile* fc = TFile::Open("cuts/cut_CE.root")){
         if (TTree* ce = (TTree*)fc->Get("ChargeExchange_values")){
-            int e; double dx, dy, dz;
-            ce->SetBranchAddress("fEvent", &e);
+            int e; double dx, dy, dz, cz = NAN;
+            ce->SetBranchAddress("fEvent", &e); ce->SetBranchAddress("fZ", &cz);
             ce->SetBranchAddress("CENDirX", &dx); ce->SetBranchAddress("CENDirY", &dy); ce->SetBranchAddress("CENDirZ", &dz);
-            for (Long64_t i = 0; i < ce->GetEntries(); i++){ce->GetEntry(i); nDir[e] = {dx, dy, dz};}
+            for (Long64_t i = 0; i < ce->GetEntries(); i++){ce->GetEntry(i); nDir[e] = {dx, dy, dz}; ceZ[e] = cz;}
         }
         fc->Close();
     }
@@ -93,19 +154,38 @@ void PlotTubeDebug(int event = -1, int nTracks = 2, int minHits = 5){
     // the events to draw: the one asked for, or examples, each with its own tube block
     std::vector<Long64_t> picks;
     {
-        int lastBlk = -1;
-        for (Long64_t i = 0; i < t->GetEntries() && (int)picks.size() < (event >= 0 ? 6 : nTracks); i++){
+        std::set<int> wanted, done; // no event asked for: the nTracks CE events with the most charged particles, whose true vertex lies inside a carbon block
+        auto inBlock = [&](int ev){const auto z = ceZ.find(ev); if (z == ceZ.end()) return false; for (const double zc : layout.blockZ) if (std::fabs(z->second - zc) <= half) return true; return false;};
+        if (event < 0){
+            const auto cc = Columns(t, {"fEvent", "nChargedParticle"}, "evClass==0&&tubeRadius>0&&nHits>=" + std::to_string(minHits));
+            std::map<int, double> most;
+            for (size_t i = 0; i < cc[0].size(); i++) if (inBlock((int)cc[0][i])){double& m = most[(int)cc[0][i]]; m = std::max(m, cc[1][i]);}
+            std::vector<std::pair<double, int>> rank;
+            for (const auto& kv : most) rank.push_back({kv.second, kv.first});
+            std::sort(rank.rbegin(), rank.rend());
+            std::vector<int> cand; // the most crowded events first: the first nTracks of them whose other tracks do not touch the CE track
+            for (size_t k = 0; k < rank.size() && (int)k < 300; k++) cand.push_back(rank[k].second);
+            if (!cand.empty()) TubeHitsLoad(pi, cand);
+            for (const int ev : cand){if ((int)wanted.size() >= nTracks) break; if (TubeOtherNotTouching(ev, kTouchMm)) wanted.insert(ev);}
+            if (wanted.empty() && !cand.empty()){Warning("PlotTubeDebug", "no candidate event has other tracks away from the CE track, taking the most crowded one"); wanted.insert(cand[0]);}
+        }
+        const std::string cut = event >= 0 ? "evClass==0&&tubeRadius>0&&fEvent==" + std::to_string(event) : "evClass==0&&tubeRadius>0&&nHits>=" + std::to_string(minHits);
+        t->Draw(">>pickList", cut.c_str(), "entrylist"); // the rows that pass the cut, so the loop below reads only those and not all 23M rows of AnglesRaw
+        auto* el = (TEntryList*)gDirectory->Get("pickList");
+        for (Long64_t k = 0; el && k < el->GetN() && (int)picks.size() < (event >= 0 ? 1 : (int)wanted.size()); k++){
+            const Long64_t i = el->GetEntry(k);
             t->GetEntry(i);
             if (!(rad > 0)) continue; // no tube: no tracker hit after a block
             if (event >= 0){if (evn == event) picks.push_back(i);}
-            else if (fromCE && nh >= minHits && blk != lastBlk){picks.push_back(i); lastBlk = blk;}
+            else if (evCl == 0 && nh >= minHits && inBlock(evn) && wanted.count(evn) && done.insert(evn).second) picks.push_back(i);
         }
     }
     if (picks.empty()){Error("PlotTubeDebug", "no event with a tube found for these arguments"); return;}
     const int nEx = (int)picks.size();
     {
         std::vector<int> want;
-        for (const Long64_t i : picks){t->GetEntry(i); want.push_back(evn);}
+        for (const Long64_t i : picks){t->GetEntry(i); want.push_back(evn); printf(">>> PlotTubeDebug picked event %d (rerun with PlotTubeDebug(%d) to draw only it)\n", evn, evn);}
+        HitCache().clear(); // TubeHitsLoad appends
         TubeHitsLoad(pi, want);
     }
 
@@ -129,105 +209,100 @@ void PlotTubeDebug(int event = -1, int nTracks = 2, int minHits = 5){
     zoomSpan[0] = zoomSpan[1] = std::max(zoomSpan[0], zoomSpan[1]);
 
     gStyle->SetOptStat(0);
-    const double canvasH = 1150.0 * nEx, footFrac = 100.0 / canvasH;
-    TCanvas c("c", "", 2000, (int)canvasH);
-    auto main = new TPad("m", "", 0, footFrac, 0.62, 1); main->Draw(); main->SetFillStyle(0); main->Divide(2, 2 * nEx);
-    auto tp = new TPad("tp", "", 0.62, footFrac, 1, 1); tp->Draw(); tp->SetFillStyle(0);
+    gStyle->SetLineScalePS(1.0); // pdf line widths, default 3: width 1 lines come out hairline thin
+    const double legFrac = plain ? 0.0 : 175.0 / (770.0 * nEx); // a page of width to height 1.3 for box 3 of the poster: the y(z) panel on top, the legend under it
+    TCanvas c("c", "", 1000, (int)((plain ? 595.0 : 770.0) * nEx));
+    auto main = new TPad("m", "", 0, plain ? 0.0 : legFrac - 25.0 / (770.0 * nEx), 1, 1); // reaches 25 px into the transparent legend strip, so the z title sits right above the legend heading
+    main->SetFillStyle(0); main->Draw(); main->SetFillStyle(0); main->Divide(1, nEx);
+    TPad* tp = plain ? nullptr : new TPad("tp", "", 0, 0, 1, legFrac); if (tp){tp->Draw(); tp->SetFillStyle(0);} // the legend strip on the right
 
     for (int k = 0; k < nEx; k++){
         t->GetEntry(picks[k]);
-        for (int zoom = 0; zoom < 2; zoom++) for (int a = 0; a < 2; a++){
-            main->cd(4 * k + 2 * zoom + a + 1);
-            gPad->SetLeftMargin(0.13); gPad->SetBottomMargin(0.13); gPad->SetTopMargin(0.13);
+        for (int zoom = 0; zoom < 1; zoom++) for (int a = 1; a < 2; a++){ // the full view only, y(z)
+            main->cd(k + 1);
+            gPad->SetLeftMargin(0.115); gPad->SetBottomMargin(0.15); gPad->SetTopMargin(0.10); gPad->SetRightMargin(0.02);
             std::vector<double> u, z, ut, zt; TubeHits(evn, a, u, z, ut, zt);
             const char* nm = a ? "y" : "x";
             const double u0 = a ? y0 : x0, u1 = a ? y1 : x1, uv = a ? yv : xv, ui = a ? y0D : x0D, bi = a ? byD : bxD;
-            const double zlo = zoom ? z0 - 20 : zStart,zhi = zoom ? z1 + 40 : zdc;
+            const double zlo = zoom ? z0 - 20 : zStart,zhi = zoom ? z1 + 40 : zEnd;
             double lo, hi;
             if (zoom){lo = zoomMid[k][a] - zoomSpan[a] / 2; hi = zoomMid[k][a] + zoomSpan[a] / 2;}
             else {lo = -fullMax[a]; hi = fullMax[a];}
             auto fr = new TH1F("", "", 10, zlo, zhi); fr->SetMinimum(lo); fr->SetMaximum(hi);
-            fr->SetTitle(Form(";z (mm);%s (mm)", nm));
-            for (auto ax : {fr->GetXaxis(), fr->GetYaxis()}){ax->SetTitleSize(0.055); ax->SetLabelSize(0.05);}
-            fr->GetYaxis()->SetTitleOffset(1.1); fr->Draw("axis");
+            fr->SetTitle(Form(";z (m);%s (mm)", nm));
+            for (auto ax : {fr->GetXaxis(), fr->GetYaxis()}){ax->SetTitleSize(0.065); ax->SetLabelSize(0.06);}
+            fr->GetXaxis()->SetLabelSize(0); fr->GetXaxis()->SetTickLength(0); // the labels of z come from a TGaxis in m below, the drawing itself stays in mm
+            fr->GetYaxis()->SetTitleOffset(1.0); fr->GetYaxis()->SetNdivisions(504); fr->GetYaxis()->CenterTitle(); fr->Draw("axis");
             for (double zc : layout.blockZ){auto b = new TBox(zc - half, lo, zc + half, hi); b->SetFillColor(kGray); b->SetLineColor(kGray); b->Draw();}
             for (double zp : layout.planeZ){
                 if (zp < zlo || zp > zhi) continue;
-                auto pl = new TLine(zp, lo, zp, hi); pl->SetLineColor(kGreen + 2); pl->SetLineStyle(7); pl->SetLineWidth(2); pl->Draw();
+                auto pl = new TBox(zp - kTrackerMm / 2, lo, zp + kTrackerMm / 2, hi); pl->SetFillColor(kGreen + 2); pl->SetLineColor(kGreen + 2); pl->SetLineWidth(1); pl->Draw(); // solid, the true silicon thickness
             }
             fr->Draw("axis same");
-            // the tube: its true width in the zoom, a thick line in the full view (0.3 mm is under a pixel there)
+            auto zAxis = new TGaxis(zlo, lo, zhi, lo, zlo / 1000.0, zhi / 1000.0, 505, ""); zAxis->SetLabelSize(0.06); zAxis->SetLabelFont(42); zAxis->Draw(); // z in m along the bottom edge
+            if (!plain){ // the neutron cone, symmetric about the beam axis: from the beam spot, the initial direction of the gun, +-1 sigma of the beam divergence (1 mrad) in x and in y
+                const double sl = kBeamDiv;
+                double kz[3] = {0, zhi, zhi}, ku[3] = {0, sl * zhi, -sl * zhi};
+                auto cone = new TGraph(3, kz, ku); cone->SetFillColorAlpha(kGreen - 9, 0.5); cone->SetLineColor(kGreen - 9); cone->Draw("f same");
+            }
+            // the tube: its true width in the zoom, a thin line in the full view (0.3 mm is under a pixel there)
             if (zoom){
                 double bz[4] = {z0, z1, z1, z0}, bu[4] = {u0 + rad, u1 + rad, u1 - rad, u0 - rad};
                 auto band = new TGraph(4, bz, bu); band->SetFillColor(kRed - 9); band->SetLineColor(kRed - 9); band->Draw("f same");
             }
-            if (!zoom){auto tl = new TGraph(2); tl->SetPoint(0, z0, u0); tl->SetPoint(1, z1, u1); tl->SetLineColor(kRed - 9); tl->SetLineWidth(8); tl->Draw("l same");}
-            auto fl = new TGraph(2); fl->SetPoint(0, zlo, ui + bi * zlo); fl->SetPoint(1, zhi, ui + bi * zhi); fl->SetLineColor(kBlue + 1); fl->SetLineStyle(2); fl->SetLineWidth(2); fl->Draw("l same");
-            // true hit positions: white dots with a black ring, under the black block hits
-            if (!ut.empty()){
-                auto ring = new TGraph((int)ut.size(), zt.data(), ut.data()); ring->SetMarkerStyle(20); ring->SetMarkerColor(kBlack); ring->SetMarkerSize(zoom ? 2.0 : 1.3); ring->Draw("p same");
-                auto dot = new TGraph((int)ut.size(), zt.data(), ut.data()); dot->SetMarkerStyle(20); dot->SetMarkerColor(kWhite); dot->SetMarkerSize(zoom ? 1.5 : 0.9); dot->Draw("p same");
+            if (!zoom){auto tl = new TGraph(2); tl->SetPoint(0, z0, u0); tl->SetPoint(1, z1, u1); tl->SetLineColor(kRed - 9); tl->SetLineWidth(3); tl->Draw("l same");}
+            // the block-position fit joins the hits: from the front face of the CE block to the last hit of the CE track, blue on a wider black line (the outline)
+            double zLast = z1;
+            for (const HitTrack& tr : TubeTracks(evn, a)) if (tr.ce && !tr.pts.empty()) zLast = std::max(zLast, tr.pts.back()[0]);
+            for (int outline = plain ? -1 : 1; outline >= 0; outline--){
+                auto fl = new TGraph(2); fl->SetPoint(0, z0, ui + bi * z0); fl->SetPoint(1, zLast, ui + bi * zLast);
+                fl->SetLineColor(outline ? (int)kBlack : kCeBlue); fl->SetLineWidth(outline ? 5 : 3); fl->SetLineStyle(3); fl->Draw("l same");
             }
-            if (!u.empty()){auto g = new TGraph((int)u.size(), z.data(), u.data()); g->SetMarkerStyle(20); g->SetMarkerSize(zoom ? 0.9 : 0.6); g->Draw("p same");}
-            auto v = new TMarker(zv, uv, 29); v->SetMarkerColor(kRed + 1); v->SetMarkerSize(2.5); v->Draw();
-            const std::string zoomTxt = zoom ? std::string(Form(", zoom on block %d", blk)) : "";
-            TLatex tt; tt.SetNDC(); tt.SetTextAlign(22); tt.SetTextSize(0.048);
-            tt.DrawLatex(0.55, 0.935, Form("Event %d : %s(z)%s", evn, nm, zoomTxt.c_str()));
+            // every track as a thin line through its own hits, from its first to its last hit (CE protons orange, the others gray)
+            // one colour per track (the same track keeps its colour in x(z) and y(z): both walk the tracks in the same order), the CE proton stays orange
+            static const int kTrackColors[] = {TColor::GetColor("#E69F00"), TColor::GetColor("#56B4E9"), TColor::GetColor("#009E73"), TColor::GetColor("#D55E00"), TColor::GetColor("#CC79A7"), TColor::GetColor("#F0E442")}; // Okabe-Ito without blue (colour blind friendly)
+            int ti = 0;
+            for (const HitTrack& tr : TubeTracks(evn, a)){
+                const bool hl = tr.ce && !plain; // the CE highlight
+                const int colour = hl ? kCeBlue : (tr.pts.size() >= 2 ? kTrackColors[ti++ % 6] : (int)kBlack); // the CE proton is blue, like the block-position fit; a hit with no track (one hit, no line) is black
+                auto tl = new TGraph((int)tr.pts.size());
+                for (size_t j = 0; j < tr.pts.size(); j++) tl->SetPoint((int)j, tr.pts[j][0], tr.pts[j][1]);
+                tl->SetLineColor(colour); tl->SetLineWidth(3);
+                tl->SetMarkerStyle(20); tl->SetMarkerColor(colour); tl->SetMarkerSize(zoom ? 2.0 : 1.6); // the hits of the track, in the colour of its line
+                tl->Draw(!hl && tr.pts.size() >= 2 ? "pl same" : "p same"); // the other tracks: dots and a solid line first to last hit; the CE track: dots, its line is the dotted block-position fit
+            }
+            // the CE protons: the same hits again as an orange dot in a black ring, on top of the black ones
+            std::vector<double> uc, zc; TubeCEHits(evn, a, uc, zc);
+            if (!uc.empty() && !plain){
+                auto ring = new TGraph((int)uc.size(), zc.data(), uc.data()); ring->SetMarkerStyle(20); ring->SetMarkerColor(kBlack); ring->SetMarkerSize(zoom ? 3.2 : 2.6); ring->Draw("p same");
+                auto dot = new TGraph((int)uc.size(), zc.data(), uc.data()); dot->SetMarkerStyle(20); dot->SetMarkerColor(kCeBlue); dot->SetMarkerSize(zoom ? 2.5 : 2.0); dot->Draw("p same");
+            }
+            TLatex tt; tt.SetNDC(); tt.SetTextAlign(22); tt.SetTextSize(0.06);
+            tt.DrawLatex(0.55, 0.955, Form("%s Position vs z", a == 0 ? "Horizontal (x)" : "Vertical (y)"));
         }
 
-        // the numbers of the track, right of its panels
+        // the legend, under the panels, fills the strip at the bottom (drawn once): what every line, point and shade of the panels is
+        if (!plain){
         tp->cd();
-        TLatex tx; tx.SetNDC(); tx.SetTextSize(0.03);
-        double y = 1.0 - 0.015 - double(k) / nEx; const double dy = 0.0165 * 2.0 / nEx;
-        auto line = [&](const std::string& str, bool bold = false){tx.SetTextFont(bold ? 62 : 42); tx.DrawLatex(0.02, y, str.c_str()); y -= dy;};
-        const double xlo = std::min(x0, x1) - rad, xhi = std::max(x0, x1) + rad, ylo = std::min(y0, y1) - rad, yhi = std::max(y0, y1) + rad;
-        const double fz = (zv - z0) / (z1 - z0);
-        line(Form("Event %d (%s, %d tracker hits)", evn, fromCE ? "CE event" : "not from a CE", nh), true);
-        line(Form("True vertex (sim truth): x = %.3f, y = %.3f, z = %.1f mm", xv, yv, zv));
-        line(Form("Tube = CE block %d, z from %.0f to %.0f mm", blk, z0, z1), true);
-        line(Form("  centre at front face: x = %.3f, y = %.3f mm", x0, y0));
-        line(Form("  centre at back face:  x = %.3f, y = %.3f mm", x1, y1));
-        line(Form("  radius %.3f mm (#sigma = %.3f mm, x %.0f)", rad, rad / kTubeSigmas, kTubeSigmas));
-        line(Form("  x range %.3f to %.3f mm,  y range %.3f to %.3f mm", xlo, xhi, ylo, yhi));
-        line(Form("  true vertex distance from the tube line: %.3f mm", std::hypot(xv - (x0 + (x1 - x0) * fz), yv - (y0 + (y1 - y0) * fz))));
-        line("Incoming neutron (from the beam spot, 2#sigma, to the tube)", true);
-        line(Form("  #theta range %.4f#circ to %.4f#circ", thLo * rad2d, thHi * rad2d));
-        if (phHalf >= M_PI - 1e-9) line("  #phi range: all (tube covers the beam axis)");
-        else line(Form("  #phi range %.1f#circ #pm %.1f#circ (mid #pm half width)", phMid * rad2d, phHalf * rad2d));
-        const auto nd = nDir.find(evn);
-        if (fromCE && nd != nDir.end()){
-            double th = std::atan2(std::hypot(nd->second[0], nd->second[1]), nd->second[2]), ph = std::atan2(nd->second[1], nd->second[0]); if (ph < 0) ph += 2 * M_PI;
-            const bool inTh = th >= thLo && th <= thHi, inPh = phHalf >= M_PI - 1e-9 || std::fabs(std::remainder(ph - phMid, 2 * M_PI)) <= phHalf;
-            line("Actual neutron direction at the CE (sim truth)", true);
-            line(Form("  #theta = %.4f#circ (%s the range), #phi = %.1f#circ (%s the range)", th * rad2d, inTh ? "inside" : "OUTSIDE", ph * rad2d, inPh ? "inside" : "OUTSIDE"));
-        }
-
-        // what every line, point and shade of the panels is
-        auto lg = new TLegend(0.02, y - 7 * dy - 0.005, 0.98, y - 0.005);
-        lg->SetFillStyle(0); lg->SetBorderSize(0); lg->SetTextSize(0.028); lg->SetMargin(0.1);
+        auto lg = new TLegend(0.0, 0.0, 1.0, 1.0);
+        lg->SetFillStyle(0); lg->SetBorderSize(0); lg->SetTextSize(0.175); lg->SetMargin(0.10); lg->SetNColumns(2);
+        lg->SetHeader("Legend", "C");
         auto kBlock = new TGraph(); kBlock->SetFillColor(kGray); kBlock->SetLineColor(kGray);
-        auto kPlane = new TGraph(); kPlane->SetLineColor(kGreen + 2); kPlane->SetLineStyle(7); kPlane->SetLineWidth(2);
-        auto kHit = new TGraph(); kHit->SetMarkerStyle(20); kHit->SetMarkerSize(1.2);
-        auto kFit = new TGraph(); kFit->SetLineColor(kBlue + 1); kFit->SetLineStyle(2); kFit->SetLineWidth(2);
-        auto kBand = new TGraph(); kBand->SetFillColor(kRed - 9); kBand->SetLineColor(kRed - 9);
-        auto kVertex = new TGraph(); kVertex->SetMarkerStyle(29); kVertex->SetMarkerColor(kRed + 1); kVertex->SetMarkerSize(1.8);
-        lg->AddEntry(kBlock, "carbon block", "f");
-        lg->AddEntry(kPlane, "tracker plane (z of the silicon)", "l");
-        lg->AddEntry(kHit, "tracker block hit (block position)", "p");
-        auto kTrue = new TGraph(); kTrue->SetMarkerStyle(24); kTrue->SetMarkerSize(1.2);
-        lg->AddEntry(kTrue, "tracker hit, true position (white dot)", "p");
-        lg->AddEntry(kFit, "block-position fit (the tube centre)", "l");
-        lg->AddEntry(kBand, Form("tube, #pm %.0f#sigma (true width in the zoom)", kTubeSigmas), "f");
-        lg->AddEntry(kVertex, "true vertex (sim truth)", "p");
-        lg->Draw();
+        auto kPlane = new TGraph(); kPlane->SetFillColor(kGreen + 2); kPlane->SetLineColor(kGreen + 2);
+        auto kHit = new TGraph(); kHit->SetMarkerStyle(20); kHit->SetMarkerColor(kGray + 2); kHit->SetMarkerSize(1.6);
+        auto kTrk = new TGraph(); kTrk->SetLineColor(kGray + 2); kTrk->SetLineWidth(3);
+        auto kCone = new TGraph(); kCone->SetFillColor(kGreen - 9); kCone->SetLineColor(kGreen - 9);
+        lg->AddEntry(kBlock, "Analyzer", "f");
+        lg->AddEntry(kPlane, "Tracker plane", "f");
+        lg->AddEntry(kHit, "Recorded charged particle position", "p");
+        lg->AddEntry(kCone, "Incoming neutron cone", "f");
+        lg->AddEntry(kTrk, "Particle paths", "l");
+        if (k == 0) lg->Draw();
+        }
     }
 
-    c.cd(0);
-    TLatex lt; lt.SetNDC(); lt.SetTextSize(0.0115);
-    lt.DrawLatex(0.02, 46.0 / canvasH, "Zoom rows: every x and y panel covers the same distance in mm. Full-view rows share one x range and one y range. The tube is a thick line in the full view.");
-    lt.DrawLatex(0.02, 14.0 / canvasH, "Tube from the block-position fit, see ReconAngleAll.cpp. No other cuts.");
     gSystem->mkdir("tube_debug", kTRUE);
-    const std::string out = event >= 0 ? "tube_debug/tube_debug_" + std::to_string(event) + ".pdf" : "tube_debug/tube_debug.pdf";
+    const std::string out = event >= 0 ? "tube_debug/tube_debug_" + std::to_string(event) + (plain ? "_plain" : "") + ".pdf" : "tube_debug/tube_debug.pdf";
     c.SaveAs(out.c_str());
     printf(">>> PlotTubeDebug wrote %s (python3 python/crop_pdfs.py tube_debug crops it)\n", out.c_str()); fflush(stdout);
 }

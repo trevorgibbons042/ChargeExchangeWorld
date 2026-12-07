@@ -20,6 +20,7 @@
 #include "FitCore.h"
 #include "SeedExtend.h"
 #include "CeTracks.h"
+#include "Misalign.h"
 #include <chrono>
 #include <fstream>
 #include <thread>
@@ -229,7 +230,16 @@ static void ReconAngleAllFit(){
     // Events: one row per event (fEvent), every event level value and the tracker purity tally (the F8_TrackerFits.cpp logic, run here on the same hits and finder). A file of its own, cut_angles_all.root is dropped after the chain (Full.pbs).
     // It has no index and no friend: AnglesRaw repeats the event columns the macros cut on (see the write below), the macros that need the rest read Events directly (EventsTree(), CutFiles.h).
     ROOT::TBufferMerger evMerger("cuts/cut_events.root", "RECREATE", 106);
+    // Tracker misalignment (Misalign.h), in the same pass as the fit: on with ANA_MISALIGN_NSEED=<n seeds> (default 0 = off), offset ANA_MISALIGN_MM (default 1.0).
+    // It refits every track the finder makes with the plane offsets added to the block positions and writes cuts/misalign_tracks.root (tree Misalign, key fEvent, trackNo, seed) for PErrorBudget.cpp.
+    const misalign::Config misCfg = misalign::ReadConfig();
+    const bool misOn = misCfg.nSeed > 0;
+    const std::vector<std::vector<double>> misOff = misOn ? misalign::MakeOffsets(misCfg.nSeed, misCfg.offsetMm, planeZ.size(), misCfg.zScale) : std::vector<std::vector<double>>();
+    std::unique_ptr<ROOT::TBufferMerger> misMerger;
+    if (misOn) misMerger.reset(new ROOT::TBufferMerger("cuts/misalign_tracks.root", "RECREATE", 106));
+    misalign::Totals misTotal(std::max(1, misCfg.nSeed));
 
+    // Round 4 D1: the default stays 8. 16 would save about 12 s per group removed (about 96 s on 38M events) and rows are complete per group (an event is in one file), but the buckets, shardEv and shardRows of a group scale with files per pass and the RSS at 16 is not measured here; the row order across groups would also change. Test with ANA_FILES_PER_PASS=16 and watch RSS before changing the default.
     // A group of raw files at a time (ANA_FILES_PER_PASS, default 8): an event, and so every track, lives in a single output0_t<thread>.root, so the tracks of a group are complete
     // and only that group's tracker points are held in memory (all files at once does not fit at 100M events). One file alone cannot keep all the threads busy.
     // Reads TrackerHitsAll (the tracker entries of every charged track that hit a tracker, 7run.cc).
@@ -242,7 +252,7 @@ static void ReconAngleAllFit(){
     const unsigned nShards = NThreads();
     for (size_t first = 0; first < rawNames.size(); first += filesPerPass) {
         std::thread prefetch; // the files of the next group, read into the page cache while this group is processed
-        if (first + filesPerPass < rawNames.size()) prefetch = std::thread(PrefetchFiles, std::cref(rawNames), first + filesPerPass, std::min(rawNames.size(), first + 2 * (size_t)filesPerPass));
+        // Round 4 D3: the prefetch now starts after the read of this group (below, after tFit0), so it no longer competes with the read for the disk. Results unchanged. Untested at runtime, measure the read and fit times.
         TChain group(rawTree);
         for (size_t i = first; i < std::min(rawNames.size(), first + filesPerPass); i++) group.Add(rawNames[i].c_str());
         ROOT::RDataFrame df0(group);
@@ -300,6 +310,8 @@ static void ReconAngleAllFit(){
         std::vector<std::vector<EvRow>> shardEv(nShards);
         std::vector<std::vector<Row>> shardRows(nShards);
         const auto tFit0 = Clock::now(); // the event loop above is the read
+        if (first + filesPerPass < rawNames.size()) prefetch = std::thread(PrefetchFiles, std::cref(rawNames), first + filesPerPass, std::min(rawNames.size(), first + 2 * (size_t)filesPerPass));
+        std::vector<misalign::Totals> shardMis(misOn ? nShards : 0, misalign::Totals(std::max(1, misCfg.nSeed)));
         ROOT::TThreadExecutor pool;
         pool.Foreach([&](unsigned shard){
             // Points are sorted and de-duplicated per track below, so the merge order does not matter.
@@ -357,6 +369,21 @@ static void ReconAngleAllFit(){
             }
 
             std::vector<Row> &rows = shardRows[shard];
+            // misalignment: a tree of its own per shard in a file of misMerger, filled inline (one row per track and seed)
+            auto misFile = misOn ? misMerger->GetFile() : nullptr;
+            misalign::Totals* mt = misOn ? &shardMis[shard] : nullptr;
+            TTree* misTree = nullptr;
+            int misEv = 0, misTrack = 0, misSeed = 0, misBadFit = 0; // misBadFit (round 4 B7, branch added only): 1 when the misaligned refit failed, so the reader can tell it from a track with no est neutron (both have NaN dThetaNDeg)
+            float misTh = 0, misPh = 0, misDTh = 0, misDPh = 0, misDThN = NAN, misDPhN = NAN; // misDThN, misDPhN: the shift in the est neutron frame (RelToDir), NaN with no est neutron
+            Track tm; std::vector<int> misPlane;
+            if (misOn) {
+                misTree = new TTree("Misalign", "tracker misalignment, dTheta and dPhi per track and seed, no cuts");
+                misTree->Branch("fEvent", &misEv); misTree->Branch("trackNo", &misTrack); misTree->Branch("seed", &misSeed);
+                misTree->Branch("thetaDeg", &misTh); misTree->Branch("phiDeg", &misPh);
+                misTree->Branch("dThetaDeg", &misDTh); misTree->Branch("dPhiDeg", &misDPh);
+                misTree->Branch("badFit", &misBadFit);
+                misTree->Branch("dThetaNDeg", &misDThN); misTree->Branch("dPhiNDeg", &misDPhN); // the shift in the est neutron frame, NaN when the track has no est neutron
+            }
             Track t; // the points of the track in z order, repeats of the same position dropped; one Track for the whole shard, emptied for every track
             std::vector<std::size_t> blockHits; // tracker hits by z, reused the same way
             for (std::size_t job = 0; job < evGroups.size(); job++) {
@@ -403,6 +430,7 @@ static void ReconAngleAllFit(){
                     for (std::size_t p = rn.first; p < rn.second; p++) if (at(p).zD != 0.0) {enteredRun[k] = 1; break;}
                     ceRun[k] = (ce != ceTracks.end() && ce->second.count(at(rn.first).parentID)) ? 1 : 0;
                 }
+                if (misOn) mt->nEvents++;
                 const std::size_t rowStart = rows.size();
                 for (int trackNo = 0; ; trackNo++) {
                     std::vector<double> rx, ry, rz; std::vector<std::size_t> hitOf; // index in the hit vectors of each hit still free
@@ -436,6 +464,66 @@ static void ReconAngleAllFit(){
                     FitResult fit = fitTrack(t);
                     if (!std::isfinite(fit.bx)  || !std::isfinite(fit.by))  {continue;}
                     if (!std::isfinite(fit.bxD) || !std::isfinite(fit.byD)) {continue;}
+                    if (misOn) { // the same track refitted with every seed's plane offsets added to its block positions
+                        const double th0 = std::atan2(std::hypot(fit.bxD, fit.byD), 1.0);
+                        double ph0 = std::atan2(fit.byD, fit.bxD); if (ph0 < 0) ph0 += 2.0 * M_PI;
+                        const double thDeg = th0 * 180.0 / M_PI, phDeg = ph0 * 180.0 / M_PI;
+                        const std::size_t binTot = misalign::NBinsTot(), bin = misalign::BinOf(thDeg);
+                        mt->nTracks++;
+                        // est neutron of the nominal fit (as the tube code below: the line of the nominal block fit at the middle of the block the first block hit is behind), for the shift in the est neutron frame
+                        double nCen[3] = {NAN, NAN, NAN}, thN0 = NAN, phN0 = NAN;
+                        {
+                            double zFirst = INFINITY;
+                            for (std::size_t q = 0; q < t.size(); q++) if (t.zD[q] != 0.0) zFirst = std::min(zFirst, t.zD[q]);
+                            const int idxN = std::isfinite(zFirst) ? int(std::upper_bound(blockZ.begin(), blockZ.end(), zFirst) - blockZ.begin()) - 1 : -1;
+                            if (idxN >= 0) {
+                                const double zMidN = blockZ[idxN], pN[3] = {fit.bxD, fit.byD, 1.0};
+                                nCen[0] = fit.x0D + fit.bxD * zMidN; nCen[1] = fit.y0D + fit.byD * zMidN; nCen[2] = zMidN;
+                                RelToDir(pN, nCen, thN0, phN0);
+                            }
+                        }
+                        tm = t; misPlane.clear();
+                        for (std::size_t q = 0; q < t.size(); q++) misPlane.push_back(misalign::PlaneOf(planeZ, t.zD[q]));
+                        { // self check: the refit with the offset scaled by 0 must give the nominal fit exactly
+                            double x0 = NAN, y0 = NAN, bx = NAN, by = NAN;
+                            LineFit(tm, true, x0, y0, bx, by);
+                            mt->maxZeroDiff = (std::isfinite(bx) && std::isfinite(by)) ? std::max(mt->maxZeroDiff, std::max(std::fabs(bx - fit.bxD), std::fabs(by - fit.byD))) : (double)INFINITY;
+                        }
+                        for (int sd = 1; sd <= misCfg.nSeed; sd++) {
+                            const std::vector<double>& o = misOff[sd];
+                            for (std::size_t q = 0; q < t.size(); q++) {
+                                const int k = misPlane[q];
+                                tm.xD[q] = t.xD[q] + (k >= 0 ? o[3 * k] : 0.0);
+                                tm.yD[q] = t.yD[q] + (k >= 0 ? o[3 * k + 1] : 0.0);
+                                tm.zD[q] = t.zD[q] + (k >= 0 ? o[3 * k + 2] : 0.0);
+                            }
+                            double x0 = NAN, y0 = NAN, bx = NAN, by = NAN;
+                            LineFit(tm, true, x0, y0, bx, by);
+                            if (!std::isfinite(bx) || !std::isfinite(by)) { // failed refit: still write the row (NaN shifts) so every (fEvent, trackNo, seed) exists and the reader can count it, never a silent missing row
+                                misEv = ev; misTrack = trackNo; misSeed = sd;
+                                misTh = (float)thDeg; misPh = (float)phDeg; misDTh = misDPh = misDThN = misDPhN = NAN;
+                                misBadFit = 1; misTree->Fill(); misBadFit = 0; mt->nRowsBadFit++;
+                                continue;
+                            }
+                            mt->nRowsFilled++;
+                            const double th1 = std::atan2(std::hypot(bx, by), 1.0);
+                            double ph1 = std::atan2(by, bx); if (ph1 < 0) ph1 += 2.0 * M_PI;
+                            const double dT = (th1 - th0) * 180.0 / M_PI, dP = misalign::WrapDeg((ph1 - ph0) * 180.0 / M_PI);
+                            misEv = ev; misTrack = trackNo; misSeed = sd;
+                            misTh = (float)thDeg; misPh = (float)phDeg; misDTh = (float)dT; misDPh = (float)dP;
+                            misDThN = misDPhN = NAN;
+                            if (std::isfinite(nCen[2])) { // same est neutron, the refit direction (bx, by) of the misaligned fit in the est neutron frame against the nominal one
+                                const double pM[3] = {bx, by, 1.0}; double thN1 = NAN, phN1 = NAN;
+                                RelToDir(pM, nCen, thN1, phN1);
+                                misDThN = (float)((thN1 - thN0) * 180.0 / M_PI); misDPhN = (float)misalign::WrapDeg(std::remainder(phN1 - phN0, 2.0 * M_PI) * 180.0 / M_PI);
+                            }
+                            misTree->Fill();
+                            const std::size_t base = (std::size_t)(sd - 1) * binTot;
+                            mt->acc.add(base, dT, dP); mt->acc.add(base + bin, dT, dP);
+                            mt->hdT.Fill(dT); mt->hdP.Fill(dP);
+                            mt->maxAbsD = std::max(mt->maxAbsD, std::max(std::fabs(dT), std::fabs(dP)));
+                        }
+                    }
 
                     r.theta = std::atan2(std::hypot(fit.bx, fit.by), 1.0);
                     r.phi   = std::atan2(fit.by, fit.bx);
@@ -619,7 +707,9 @@ static void ReconAngleAllFit(){
                 }
                 shardEv[shard].push_back(er);
             }
+            if (misOn) misFile->Write();
         }, ROOT::TSeqU(nShards));
+        if (misOn) for (const auto& m : shardMis) misTotal.merge(m);
 
         // TTree::Fill is not thread-safe: every shard fills a TTree of its own in a file the TBufferMerger gives it, in parallel, and the merger appends them into AnglesRaw.
         // A file's rows come from the shards in the order they finish, nothing reads them by position.
@@ -793,6 +883,7 @@ static void ReconAngleAllFit(){
         if (prefetch.joinable()) prefetch.join();
     }
     printf(">>> ReconAngleAll loop total %.1f s (the merger closes after this)\n", secs(tStart, Clock::now())); fflush(stdout);
+    if (misOn) misalign::WriteSummary(misTotal, misCfg.nSeed, misCfg.offsetMm);
 }
 
 void ReconAngleAll(){

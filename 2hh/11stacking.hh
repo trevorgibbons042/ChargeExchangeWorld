@@ -18,6 +18,7 @@ public:
 private:
     G4GenericMessenger *fMessenger;
     G4bool killExtras = true;
+    G4bool killRecoils = false; //true kills secondary neutrons and ions, /stack/killRecoils
 };
 
 #endif

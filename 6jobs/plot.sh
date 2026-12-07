@@ -13,7 +13,7 @@ if [[ $(uname) == Darwin ]]; then MAXJOBS=${PLOT_MAXJOBS:-$(( NCPU / 2 > 0 ? NCP
 
 total=$SECONDS
 # Compile every macro once, at the same time, before the lanes (ACLiC): two lanes never build the same .so, and the lanes skip the dependency check. Not with ACLIC= (interpreted).
-if [ "${ACLIC-+O}" != "" ]; then
+if [ "${ACLIC-+O}" != "" ] && [ -z "${PLOT_COMPILED:-}" ]; then # PLOT_COMPILED: run_all.sh already compiled them
     nc=0
     for m in ${ALL_PLOTS:+CutPlots F1_2_Plot3D F3_ReconCalcVals F4_CEBlock F5_FomCalc F7_SecondaryCE} F8_TrackerFits PErrorBudget F9_PlotReconNew ${USE_BDT:+F10_BDTCuts}; do
         nice -n 10 root -l -b -q -e ".L $m.cpp${ACLIC-+O}" > /dev/null 2>&1 &
@@ -46,7 +46,10 @@ if [ -n "${ALL_PLOTS:-}" ]; then
 } &
 run 'F7_SecondaryCE.cpp' & # CE of the beam neutron vs the secondary neutrons by creator, plots/7_secondaryCE
 fi
-run 'F9_PlotReconNew.cpp' & # the event recon (ReconAngleAll.cpp, cuts/cut_angles_all.root), plots/6_ReconNew_1; skips itself when that file is missing. With cuts/tmva_scores.root (run_tmva.sh) it also writes the BDT cut folders of plots/10_BDTcuts
+# F9 lane threads: F9_THREADS overrides. The default is a quarter of the cores because F9 can die out of memory on a 100 GB cut_angles_all.root; run a test on a finished folder before raising it.
+# F9 alone (no ALL_PLOTS, no other lane) gets all the cores: the quarter only keeps 4 lanes from sharing the node. The OOM above dates from the AddFriend days (gone, CLAUDE.md); plot.sh below still stops loudly when scan_stats.csv is missing.
+if [ -n "${ALL_PLOTS:-}" ]; then F9_THREADS=${F9_THREADS:-$ANA_NTHREADS}; else F9_THREADS=${F9_THREADS:-$NCPU}; fi
+ANA_NTHREADS=$F9_THREADS run 'F9_PlotReconNew.cpp' & # the event recon (ReconAngleAll.cpp, cuts/cut_angles_all.root), plots/6_ReconNew_1; skips itself when that file is missing. With cuts/tmva_scores.root (run_tmva.sh) it also writes the BDT cut folders of plots/10_BDTcuts
 wait
 [ -n "${USE_BDT:-}" ] && run 'F10_BDTCuts.cpp' # off by default, USE_BDT=1 after run_tmva.sh turns it on. plots/10_BDTcuts: P and efficiencies vs the BDT cut (the csv files F9 just wrote) and the TMVA plots of resultTMVAtraining_SigBkg.root; each part skips itself when its input is missing
 

@@ -10,6 +10,7 @@ TEMPLATE=$1
 VAL=$2
 DZ=${3:-0.025}
 if [ -n "$EACH" ]; then WHAT="thickness of each block m"; UNIT="${VAL}mEach"; else WHAT="total thickness m"; UNIT="${VAL}m"; fi
+UNIT="${UNIT}${TAG}" # TAG (environment) is appended to the folder name, e.g. TAG=_6trk, so runs that differ only in tracker count get their own folder
 [ -n "$TEMPLATE" ] && [ -n "$VAL" ] || { echo "usage: bash ScanBlocks${EACH:+Each}.sh <template macro in build/> <$WHAT> [dz m]"; exit 1; }
 cd "$(dirname "$0")" || exit 1
 [ -f "../build/$TEMPLATE" ] || { echo "no ../build/$TEMPLATE"; exit 1; }

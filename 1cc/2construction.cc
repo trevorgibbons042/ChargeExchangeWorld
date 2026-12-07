@@ -9,6 +9,7 @@ MyDetectorConstruction::MyDetectorConstruction()
     fMessenger->DeclareProperty("nBlocks", nBlocks, "Number of Blocks");
     fMessenger->DeclareProperty("nBlocksTracking", nBlocksTracking, "Number of Tracking Blocks");
     fMessenger->DeclareProperty("nAdditionalTrackers", nAdditionalTrackers, "Extra trackers placed evenly between each pair of trackers face to face (the tracker behind a block and the next tracker in front of the next block or the ZDC), 0 = none");
+    fMessenger->DeclareProperty("simpleWorld", simpleWorld, "true builds only a 1 m cube world with one CH2 slab (1 m x 1 m x CarbonThickness) at the centre, no trackers, no ZDC");
     fMessenger->DeclareProperty("patchCells", patchCells, "Display only, build just the N x N detector cells at the lower left corner (0 = all cells)");
 
     fMessenger->DeclareProperty("nCols_blocks", nCols, "Number of columns for tracking");
@@ -68,6 +69,18 @@ G4VPhysicalVolume *MyDetectorConstruction::Construct() //defines volume and mate
     G4LogicalVolumeStore::GetInstance()->Clean();
     G4SolidStore::GetInstance()->Clean();
     G4GeometryManager::GetInstance()->CloseGeometry();
+
+    //simple test world: 1 m cube of vacuum with one CH2 slab (1 m x 1 m x CarbonThickness) at the centre, nothing sensitive
+    if (simpleWorld){
+        logicTrack = nullptr; logicDetector = nullptr; logicDetectorSlab = nullptr;
+        solidWorld = new G4Box("solidWorld", 0.5*m, 0.5*m, 0.5*m);
+        logicWorld = new G4LogicalVolume(solidWorld, worldMat, "logicWorld");
+        physWorld = new G4PVPlacement(0, G4ThreeVector(), logicWorld, "physWorld", 0, false, 0, false);
+        solidMat = new G4Box("solidMat", 0.25*m, 0.25*m, (CarbonThickness*m)/2); //0.5 m x 0.5 m face
+        logicMat = new G4LogicalVolume(solidMat, CMat, "logicMat");
+        physMat = new G4PVPlacement(nullptr, G4ThreeVector(0, 0, 0.1*m), logicMat, "physMat", logicWorld, false, 0, false); //centre shifted 0.1 m downstream
+        return physWorld;
+    }
 
     //world volume calculations, all values are half of width
     G4double xWorld = 0.5*m;
@@ -172,6 +185,6 @@ void MyDetectorConstruction::ConstructSDandField(){
     sensDet->SetTrackVolume(logicTrack); //refreshed each call, geometry rebuilds change the pointer
 
     //logicMat (CH2) is not sensitive: its hits are never recorded and cost a call per step
-    logicDetector->SetSensitiveDetector(sensDet);
-    logicTrack->SetSensitiveDetector(sensDet);
+    if (logicDetector) logicDetector->SetSensitiveDetector(sensDet);
+    if (logicTrack) logicTrack->SetSensitiveDetector(sensDet);
 }

@@ -478,7 +478,7 @@ inline void AddFitEquation(TH1* h, const std::vector<std::string>& lines){
 // the spread of A over the theta distribution, errABeam the beam energy spread, errARange the est neutron theta range), errPhi the est neutron phi range (PhiRange). Each is |P| times a relative error.
 // p is the corrected P (the biases below applied), err its uncertainty. The biases are known one-sided shifts, corrected and not part of err: pRaw the P of the fit before the correction, biasSmear (0 while kApplySmearBias is false) the shift of P from
 // the recon theta smear of A_eff (AMean::smearBias), biasPhi and biasPhi2 the shifts from the est neutron phi range and the block grid phi range (the dilution D of PhiRange), each signed, dil = D * D2 (1 with no range).
-struct PFit {double p = 0, err = 0, errFit = 0, errA = 0, errAStat = 0, errABeam = 0, errARange = 0, errARange2 = 0, errAModel = 0, errPhi = 0, pRaw = 0, biasSmear = 0, biasPhi = 0, biasPhi2 = 0, dil = 1; bool ok = false;}; // errAModel: the errors of the model coefficients A and k (kModelAFrac); errPhi: the est neutron phi range, |P| (1 / D - 1) of the est neutron range D (PhiRange), in err
+struct PFit {double p = 0, err = 0, errFit = 0, errA = 0, errAStat = 0, errABeam = 0, errARange = 0, errARange2 = 0, errAModel = 0, errPhi = 0, pRaw = 0, biasSmear = 0, biasPhi = 0, biasPhi2 = 0, dil = 1; bool ok = false, atBound = false;}; // errAModel: the errors of the model coefficients A and k (kModelAFrac); errPhi: the est neutron phi range, |P| (1 / D - 1) of the est neutron range D (PhiRange), its own field and NOT in err (the same shift is corrected in p, review/round1/C_referee.md finding 9); atBound: the Newton step was clamped at +-1 (finding 12), the likelihood maximum is outside [-1, 1], errFit is the local curvature there and not a Gaussian error; errARange2: the block grid theta range, like errARange (AMean::RangeErr2), in errA and in the page syst
 
 // The mean A of a sample with its error: A = sum / n over the protons, StatErr = std(A) / sqrt(n) (the error of the mean over the theta distribution of the sample), BeamErr the beam spread
 // (kBeamAFrac), RangeErr the est neutron theta range: every proton has A at the central theta (the value that is quoted) and at thetaMin and thetaMax of its est neutron range (Add with aLo, aHi),
@@ -502,6 +502,7 @@ struct AMean {
     double BeamErr() const {return std::fabs(Mean()) * kBeamAFrac;}
     double ModelErr() const {return std::fabs(Mean()) * kModelAFrac;} // the errors of the fitted model coefficients A and k (kModelAFrac)
     double RangeErr() const {return n > 0 ? std::fabs(sHi - sLo) / (2 * n) : 0.0;}
+    double RangeErr2() const {return n > 0 ? std::fabs(sHi2 - sLo2) / (2 * n) : 0.0;} // the block grid theta range, built like RangeErr from sLo2, sHi2 (PFit.errARange2)
     double Err() const {const double s = StatErr(), b = BeamErr(), m = ModelErr(), r = RangeErr(); return std::sqrt(s * s + b * b + m * m + r * r);}
     double RelErr() const {const double m = std::fabs(Mean()); return m > 0 ? Err() / m : std::sqrt(kBeamAFrac * kBeamAFrac + kModelAFrac * kModelAFrac);}
 };
@@ -528,8 +529,9 @@ inline void AddAErrToP(PFit& r, const AMean& a, const PhiRange* ph = nullptr, bo
     r.errABeam = ap * kBeamAFrac;
     r.errAModel = ap * kModelAFrac;
     r.errARange = aEachBeamOnly || m <= 0 ? 0.0 : ap * a.RangeErr() / m;
+    r.errARange2 = aEachBeamOnly || m <= 0 ? 0.0 : ap * a.RangeErr2() / m; // the block grid range, in quadrature with the first
     // P goes as 1 / A_eff: at A_eff max (rel = the relative A_eff error, terms above in quadrature) it is |P| / (1 + rel), at A_eff min |P| / (1 - rel); the error is half their difference, |P| rel / (1 - rel^2)
-    const double rel = ap > 0 ? std::sqrt(r.errAStat * r.errAStat + r.errABeam * r.errABeam + r.errAModel * r.errAModel + r.errARange * r.errARange) / ap : 0.0;
+    const double rel = ap > 0 ? std::sqrt(r.errAStat * r.errAStat + r.errABeam * r.errABeam + r.errAModel * r.errAModel + r.errARange * r.errARange + r.errARange2 * r.errARange2) / ap : 0.0;
     r.errA = rel < 0.99 ? ap * rel / (1 - rel * rel) : ap * rel;
     // The biases are corrected, one step each: P = pRaw * A / A_corrected (the fit used the A of the recon theta), then / D of the est neutron phi range, then / D2 of the block grid range.
     // The errors above scale with P, so they are scaled by the same factor and err holds the uncertainties only.
@@ -542,18 +544,23 @@ inline void AddAErrToP(PFit& r, const AMean& a, const PhiRange* ph = nullptr, bo
     r.biasPhi2 = p / d2 - p; if (kApplyBlockPhiDilution) p /= d2; // the block grid step only when applied
     r.dil = d1 * (kApplyBlockPhiDilution ? d2 : 1.0); // p * dil = pRaw, so the fit curve stays on the data
     const double f = r.pRaw != 0 ? p / r.pRaw : 1.0;
-    r.p = p; r.errFit *= f; r.errA *= f; r.errAStat *= f; r.errABeam *= f; r.errAModel *= f; r.errARange *= f;
+    r.p = p; r.errFit *= f; r.errA *= f; r.errAStat *= f; r.errABeam *= f; r.errAModel *= f; r.errARange *= f; r.errARange2 *= f;
     r.errPhi = std::fabs(p) * (1.0 / d1 - 1.0); // the est neutron phi range as an error as well as the correction above: the size of the dilution the range model says is there
-    r.err = std::sqrt(r.errFit * r.errFit + r.errA * r.errA + r.errPhi * r.errPhi);
+    r.err = std::sqrt(r.errFit * r.errFit + r.errA * r.errA); // errPhi is not in err: the same shift is already corrected in p (biases are not errors)
 }
+// The one split of the error of a corrected P into statistics and systematic, for the phi fit pages and scan_stats.csv (round 2 review): stat = errFit (the likelihood), tot = err (errFit and errA in quadrature),
+// syst = what is left, so it holds errAStat, errABeam, errAModel, errARange and errARange2 (in the errA form, not a plain sum). The biases (biasPhi, biasSmear) are corrected in p and are not errors, so they are not in it.
+struct PSplit {double stat = 0, syst = 0, tot = 0;};
+inline PSplit SplitPErr(const PFit& r){PSplit s; s.stat = r.errFit; s.tot = r.err; s.syst = std::sqrt(std::max(0.0, r.err * r.err - r.errFit * r.errFit)); return s;}
 // P of an unbinned fit by Newton's method from 0, limited to -1 to 1: derivs(p, d1, d2) gives dlnL/dP and d2lnL/dP2. Stops when P moves less than tol, or when d2 is not negative.
 template <class D>
-inline double NewtonP(D derivs, double tol){
+inline double NewtonP(D derivs, double tol, bool* clamped = nullptr){ // clamped (optional) is set true when a step was cut at -1 or 1
     double p = 0, d1, d2;
     for (int it = 0; it < 100; it++){
         derivs(p, d1, d2);
         if (!(d2 < 0)) break;
-        const double next = std::max(-1.0, std::min(1.0, p - d1 / d2));
+        const double raw = p - d1 / d2, next = std::max(-1.0, std::min(1.0, raw));
+        if (clamped && next != raw) *clamped = true;
         const bool done = std::fabs(next - p) < tol;
         p = next;
         if (done) break;
@@ -582,8 +589,10 @@ inline PFit UnbinnedPFromCos(const double* cosPhi, Long64_t n, const double* a, 
         else tot = range(0, n);
         return tot;
     };
-    const double p = NewtonP([&](double pp, double& d1, double& d2){const Sums t = sums(pp); d1 = t.d1; d2 = t.d2;}, 1e-10);
+    bool clamped = false;
+    const double p = NewtonP([&](double pp, double& d1, double& d2){const Sums t = sums(pp); d1 = t.d1; d2 = t.d2;}, 1e-10, &clamped);
     const Sums t = sums(p);
+    r.atBound = clamped && std::fabs(p) >= 1.0 - 1e-9; // the maximum is outside [-1, 1]: errFit is a local curvature, not a Gaussian error
     r.p = p; r.err = t.d2 < 0 ? 1 / std::sqrt(-t.d2) : 0; r.ok = true;
     AddAErrToP(r, aMean, ph, a != nullptr, ph2); // the A of each proton: the beam spread only
     return r;
@@ -593,6 +602,59 @@ inline PFit UnbinnedP(const std::vector<double>& phiDeg, const AMean& aMean, dou
     std::vector<double> cs(phiDeg.size());
     for (size_t i = 0; i < cs.size(); i++) cs[i] = std::cos(phiDeg[i] * TMath::Pi() / 180);
     return UnbinnedPFromCos(cs.data(), (Long64_t)cs.size(), aEach ? aEach->data() : nullptr, aMean, loDeg, hiDeg, parallel, ph, ph2);
+}
+
+// A chi2 fit of P in phi bins that carries the phi and theta error of every proton (the unbinned fit and its P stay as they are, this is the second P beside it). The expected count of bin j is
+// Nb + Q x_j with Q = P Nb, x_j = <A_i>_j c_j: A_i the A of proton i at its recon theta, <>_j the mean over the protons in bin j, c_j the cos of the bin averaged over its width.
+// The phi half-width h_i (rad) of each proton is only in the bin errors, there is no dilution factor in the model. The error of bin j is sqrt(N_j) plus, in quadrature, the phi error as bin migration, N_j <min(1, h_i / bin width)>_j (the share of the protons whose
+// phi range reaches over a bin edge), and the theta error, Nb |P| c_j <|A_hi - A_lo| / 2>_j (the A range of the est neutron theta range). Both errors scale with the fit, so P goes in from the last step: 4 steps.
+// Each step is a weighted linear fit of (Nb, Q), P = Q / Nb with its error from the covariance. aLo, aHi: A at the two ends of the theta range, hRad: 0 for a proton without a range.
+struct ChiFit {double p = 0, err = 0, chi2 = 0; int ndf = 0; bool ok = false; std::vector<double> bx, bn, be, bm, bmig, bth, bhx; double nbar = 0, aD = 0;}; // bx, bn, be, bm: the bin centre (deg), the count, the error and the expected count of every bin with protons; bmig, bth: the phi migration and the theta range part of that error; aD: <A D> of all protons
+inline ChiFit ChiSqP(const std::vector<double>& phiDeg, const std::vector<double>& a, const std::vector<double>& aLo, const std::vector<double>& aHi, const std::vector<double>& hRad, int nb = 36, double loDeg = 0, double hiDeg = 360){
+    ChiFit r;
+    const size_t n = phiDeg.size();
+    if (n < 10 || nb < 3 || a.size() != n || aLo.size() != n || aHi.size() != n || hRad.size() != n) return r;
+    const double pi = TMath::Pi(), lo = loDeg * pi / 180, w = (hiDeg - loDeg) / nb * pi / 180;
+    std::vector<double> cnt(nb, 0.0), sa(nb, 0.0), sr(nb, 0.0), sm(nb, 0.0), cj(nb, 0.0), sh(nb, 0.0); // sh: the sum of the phi half-widths (deg) of the protons of the bin, for the horizontal error bar of the plot
+    for (int j = 0; j < nb; j++) cj[j] = (std::sin(lo + (j + 1) * w) - std::sin(lo + j * w)) / w;
+    for (size_t i = 0; i < n; i++){
+        const int j = (int)std::floor((phiDeg[i] - loDeg) / (hiDeg - loDeg) * nb);
+        if (j < 0 || j >= nb) continue;
+        const double h = hRad[i];
+        cnt[j] += 1; sa[j] += a[i]; sr[j] += 0.5 * std::fabs(aHi[i] - aLo[i]); sm[j] += std::min(1.0, h / w); sh[j] += std::min(h, pi) * 180 / pi;
+    }
+    double nTot = 0; for (int j = 0; j < nb; j++) nTot += cnt[j];
+    if (nTot < 10) return r;
+    double p = 0, nbar = nTot / nb, S = 0, Sx = 0, Sxx = 0, Sy = 0, Sxy = 0, det = 1;
+    for (int step = 0; step < 4; step++){
+        S = Sx = Sxx = Sy = Sxy = 0;
+        for (int j = 0; j < nb; j++){
+            if (cnt[j] < 1) continue;
+            const double x = sa[j] / cnt[j] * cj[j], mig = cnt[j] * sm[j] / cnt[j], th = nbar * std::fabs(p) * std::fabs(cj[j]) * sr[j] / cnt[j];
+            const double wt = 1.0 / (cnt[j] + mig * mig + th * th);
+            S += wt; Sx += wt * x; Sxx += wt * x * x; Sy += wt * cnt[j]; Sxy += wt * x * cnt[j];
+        }
+        det = S * Sxx - Sx * Sx;
+        if (!(det > 0)) return r;
+        const double nb2 = (Sxx * Sy - Sx * Sxy) / det, q = (S * Sxy - Sx * Sy) / det;
+        if (!(nb2 > 0)) return r;
+        nbar = nb2; p = q / nb2;
+    }
+    const double q = p * nbar, vQ = S / det, vN = Sxx / det, cov = -Sx / det;
+    r.p = p; r.err = std::sqrt(std::max(0.0, vQ / (nbar * nbar) + q * q * vN / std::pow(nbar, 4) - 2 * q * cov / std::pow(nbar, 3)));
+    int used = 0;
+    for (int j = 0; j < nb; j++){
+        if (cnt[j] < 1) continue;
+        const double x = sa[j] / cnt[j] * cj[j], mig = sm[j], th = nbar * std::fabs(p) * std::fabs(cj[j]) * sr[j] / cnt[j];
+        const double res = cnt[j] - nbar - q * x;
+        const double var = cnt[j] + mig * mig + th * th;
+        r.chi2 += res * res / var; used++;
+        r.bx.push_back(loDeg + (j + 0.5) * (hiDeg - loDeg) / nb); r.bn.push_back(cnt[j]); r.be.push_back(std::sqrt(var)); r.bm.push_back(nbar + q * x); r.bmig.push_back(mig); r.bth.push_back(th); r.bhx.push_back(sh[j] / cnt[j]);
+    }
+    { double sAll = 0; for (int j = 0; j < nb; j++) sAll += sa[j]; r.aD = sAll / nTot; }
+    r.nbar = nbar;
+    r.ndf = used - 2; r.ok = true;
+    return r;
 }
 
 // The curve N0 (1 + P A cos phi) of the unbinned P in the histogram h (50 bins over 0 to 360, N0 = entries / bins), where the stats box and WritePlotNumbers (fit_values.csv) look for a fit.
@@ -912,6 +974,10 @@ inline void FitCore(TH1* h, const std::vector<double>& x){
 // RECONPHIBL_ESTNEU sits on the block grid: tracks along the x axis pile up at exactly 0 (a spike in the first phi bin). Every fit of the RECONPHIBL_ESTNEU
 // (the block phi fits) only uses the protons with phi from kBlockPhiLo to kBlockPhiHi degrees, and says so on its plot.
 constexpr double kBlockPhiLo = 0, kBlockPhiHi = 360; // the fit range, the protons with phi exactly 0 or exactly 360 are left out (the spike on the block grid)
+// Round 3 also left out exactly 180 (a grid spike with cos = -1); undone on the user's request, 180 is kept again. Only exactly 0 and 360 are left out (within 1e-9 degrees).
+inline bool BlockPhiKept(double ph){
+    return ph > kBlockPhiLo && ph < kBlockPhiHi && std::fabs(ph) > 1e-9 && std::fabs(ph - 360.0) > 1e-9;
+}
 inline const char* BlockPhiNote(){return "block phi fit: 0 to 360 deg, protons at exactly 0 or 360 left out (the spike)";}
 
 inline std::string StatsTitle(TH1* h, const std::string& what = ""){
@@ -1048,8 +1114,8 @@ inline void PhiCosFit(TCanvas* canvas, TTree* t, const std::string& phiBranch, c
     TLatex tx; tx.SetNDC(); tx.SetTextSize(0.028);
     tx.DrawLatex(0.13, 0.925, "Unbinned fit  N(#phi) #propto N_{0} (1 + P #upoint A_{eff} cos#phi) (every proton, no bins), N_{0} = protons / bins, fixed");
     const double pStat = uf.errFit; // statistics: the likelihood (the spread of AP over the tracks is not a random error, A_eff is exact for these tracks)
-    const double pSyst = std::sqrt(uf.errABeam * uf.errABeam + uf.errARange * uf.errARange + uf.errARange2 * uf.errARange2 + uf.errAModel * uf.errAModel + uf.biasPhi * uf.biasPhi); // beam, theta ranges, model coefficients, and the full size of the phi dilution correction
-    const double pTot = std::sqrt(pStat * pStat + pSyst * pSyst);
+    const double pSyst = SplitPErr(uf).syst; // one function (SplitPErr) for the page, scan_stats.csv and the budget; the phi dilution is corrected in P, not added as an error
+    const double pTot = SplitPErr(uf).tot;
     tx.DrawLatex(0.13, 0.89, Form("%s = %.4f #pm %.4f", AEffEq(), aMean.Corrected(), aMean.Err()));
     const std::string pLine = !pText.empty() ? "#bf{" + pText + "}" : std::string(gPTrue > -90 ? Form("#bf{P = %.3f #pm %.3f (stat) #pm %.3f (syst)}, pull %+.1f (total error %.3f)", uf.p, pStat, pSyst, (uf.p - gPTrue) / pTot, pTot) : Form("#bf{P = %.3f #pm %.3f (stat) #pm %.3f (syst)} (total error %.3f)", uf.p, pStat, pSyst, pTot)); // pText: the P with the error budget stat and syst from F9
     tx.DrawLatex(0.13, 0.855, pLine.c_str());

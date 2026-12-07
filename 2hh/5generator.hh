@@ -20,6 +20,10 @@ public:
     void SetPPSigma(G4double sigma);
     static G4double GetPPValue() {return PPValue;}
     static G4double GetPPSigma() {return PPSigma;}
+    static G4double GetAnglePrecess() {return AnglePrecess;}
+    static G4double GetPrecessDeg() {return PrecessDeg;}
+    static G4double GetSolenoidDeg() {return SolenoidDeg;}
+    static G4ThreeVector GetIPAxis() {return IPAxis;}
     //mean and standard deviation of the incident neutron momentum (MeV/c) and kinetic energy (MeV) over every primary of every worker thread, for settings.csv
     static void GetBeamStats(G4double& meanMomentum, G4double& sdMomentum, G4double& meanKE, G4double& sdKE);
 
@@ -56,10 +60,16 @@ private:
     G4bool PPOn = false;
     static G4double PPValue; //static so the master can write it to settings.csv
     static G4double PPSigma;
+    //spin precession IP to polarimeter in degrees, static so the master can write them to settings.csv
+    static G4double AnglePrecess; //1 = also rotate by the neutron-angle dependent table (PrecessionTable.hh), 0 = central rotation only
+    static G4double PrecessDeg;   //about +y, dipoles and quads
+    static G4double SolenoidDeg;  //about +x, detector solenoid, applied first
+    static G4ThreeVector IPAxis; //IP spin axis of the polarized fraction, default +y
     G4int randPos = 1; //default on, /randGun/randPos -1 turns it off
     G4int randPAngle = 1; //default on, /randGun/randPAngle -1 turns it off
     G4double beamEnergy = 24.078084; //neutron kinetic energy in GeV, default is the old 25 GeV/c beam
     G4double EnergySD = 0;           //Gaussian sigma on the kinetic energy in GeV, 0 for none
+    G4double startZ = 0;             //gun z offset in metres, /randGun/startZ (0 = the gun sits at z = 0)
 };
 
 #endif

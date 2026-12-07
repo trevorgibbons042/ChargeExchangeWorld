@@ -138,6 +138,8 @@ void MyRunAction::EndOfRunAction(const G4Run* run)
             {"APScale", MyPhysicsList::GetAPScale()}, {"NPCrossSectionFactor", NPCrossSectionFactor},
             {"TotalNeutrons", run->GetNumberOfEventToBeProcessed()},
             {"PPValue", MyPrimaryGenerator::GetPPValue()}, {"PPSigma", MyPrimaryGenerator::GetPPSigma()},
+            {"AnglePrecess", MyPrimaryGenerator::GetAnglePrecess()}, {"PrecessDeg", MyPrimaryGenerator::GetPrecessDeg()}, {"SolenoidDeg", MyPrimaryGenerator::GetSolenoidDeg()},
+            {"IPAxisX", MyPrimaryGenerator::GetIPAxis().x()}, {"IPAxisY", MyPrimaryGenerator::GetIPAxis().y()}, {"IPAxisZ", MyPrimaryGenerator::GetIPAxis().z()},
             {"resStochastic", MySteppingAction::GetResStochastic()}, {"resConstant", MySteppingAction::GetResConstant()}};
         auto* detector = static_cast<const MyDetectorConstruction*>(G4RunManager::GetRunManager()->GetUserDetectorConstruction());
         for (const auto& value : detector->GetSettings()){values.push_back(value);}
@@ -153,7 +155,7 @@ void MyRunAction::EndOfRunAction(const G4Run* run)
 
         //a name starting with # still has its built-in default value (keep in sync with the defaults in the classes above)
         const std::map<std::string, double> defaults = {
-            {"APScale", 1}, {"NPCrossSectionFactor", 1}, {"PPValue", 0}, {"PPSigma", 0}, {"resStochastic", 0.30}, {"resConstant", 0},
+            {"APScale", 1}, {"NPCrossSectionFactor", 1}, {"PPValue", 0}, {"PPSigma", 0}, {"AnglePrecess", 0}, {"PrecessDeg", 0}, {"SolenoidDeg", 0}, {"IPAxisX", 0}, {"IPAxisY", 1}, {"IPAxisZ", 0}, {"resStochastic", 0.30}, {"resConstant", 0},
             {"nBlocks", 4}, {"nBlocksTracking", 2}, {"nCols_blocks", 11}, {"nRows_blocks", 11}, {"nCols_detector", 11}, {"nRows_detector", 11},
             {"dz", 0.025}, {"CarbonThickness", 0.2}, {"randPosDetector", -1}, {"randPosScaling", 1}, {"trackerEfficiency", 1}, {"frontTrackers", 0}, {"NoPhysics", 0}};
 

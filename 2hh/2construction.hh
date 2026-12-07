@@ -62,7 +62,7 @@ public:
                 {"nCols_blocks", nCols}, {"nRows_blocks", nRows},
                 {"nCols_detector", nCols_detector}, {"nRows_detector", nRows_detector},
                 {"dz", dz}, {"CarbonThickness", CarbonThickness}, {"TotalCarbonThickness", TotalCarbonThickness}, {"firstBlockZ", firstBlockZ},
-                {"zdcFrontZ", zdcFrontZ}, {"blockRegion", blockRegion},
+                {"zdcFrontZ", zdcFrontZ}, {"blockRegion", blockRegion}, {"simpleWorld", simpleWorld},
                 {"randPosDetector", randPosDetector}, {"randPosScaling", randPosScaling}, {"trackerEfficiency", gTrackerEfficiency},
                 {"frontTrackers", 0},  //0: no trackers before the first block (the macros assume 1 when settings.csv has none)
                 {"stackSpread", 3}};   //3: the blocks fill the last blockRegion before the ZDC face at zdcFrontZ: first front face firstBlockZ into the region, the other front faces spread evenly to the ZDC face, trackers either side and one in front of the ZDC, dz being the edge to edge gap (2: the same with the region starting at the gun, z = 0, and the ZDC face at 7.7 m; 1: blocks in evenly spaced slots from z = 0 to the ZDC face at 7.7 m; a settings.csv without it is the old layout, centred at z = 4 m)
@@ -78,6 +78,7 @@ private:
     G4int nAdditionalTrackers = 3; //extra trackers evenly between each pair of trackers face to face, /detector/nAdditionalTrackers
     G4int nCols_detector, nRows_detector;
     G4int patchCells = 0; //0 = full detector grid, N = only the N x N cells at the lower left corner (display only, /detector/patchCells)
+    G4bool simpleWorld = false; //true builds only a 1 m cube world with one CH2 slab at the centre (no trackers, no ZDC), /detector/simpleWorld, set by newworld.mac
 
     ////Defining World
     G4NistManager *nist;

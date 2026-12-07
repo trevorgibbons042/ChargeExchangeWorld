@@ -30,17 +30,42 @@ int main(int argc, char** argv)
 
     //initialization happens via /run/initialize in the macro / interactive branch, so /run/numberOfThreads takes effect
 
+    //./sim newworld.mac opens the GUI on the simple world (1 m cube, one CH2 slab), the macro sets it up and does not beamOn
+    const bool newWorld = argc == 2 && G4String(argv[1]).find("newworld") != G4String::npos;
     G4UIExecutive *ui = nullptr;
-    if(argc == 1){
+    if(argc == 1 || newWorld){
         ui = new G4UIExecutive(argc, argv);
     }
 
     G4UImanager *UImanager = G4UImanager::GetUIpointer(); //setup for commands
-    
-    if(ui){
+
+    G4VisManager *batchVis = nullptr;
+    if(argc > 2){ //./sim file.mac vis : batch macro with the vis manager, so the macro can /vis/open and /vis/ogl/export
+        batchVis = new G4VisExecutive();
+        batchVis->Initialize();
+    }
+
+    if(ui && newWorld){
+        G4VisManager *visManager = new G4VisExecutive();
+        visManager -> Initialize();
+        UImanager->ApplyCommand(G4String("/control/execute ") + argv[1]); //sets the world, gun and physics, run /run/beamOn N in the GUI
+        UImanager->ApplyCommand("/vis/open OGL");
+        UImanager->ApplyCommand("/vis/drawVolume");
+        UImanager->ApplyCommand("/vis/geometry/set/visibility logicWorld 0 true"); //draws the world box
+        UImanager->ApplyCommand("/vis/viewer/set/viewpointVector -1 0 0"); //side view, z left to right (the oblique -1 0.6 0.45 was tried before)
+        UImanager->ApplyCommand("/vis/viewer/set/upVector 0 1 0");
+        UImanager->ApplyCommand("/vis/viewer/set/autorefresh true");
+        UImanager->ApplyCommand("/vis/scene/add/trajectories smooth");
+        UImanager->ApplyCommand("/vis/scene/endOfEventAction accumulate");
+        UImanager->ApplyCommand("/vis/scene/add/axes -0.4 -0.4 -0.4 0.2 m"); //x y z axes in the lower corner of the world, 0.2 m long, clear of the slab and beam
+        UImanager->ApplyCommand("/vis/scene/add/eventID");
+    } else if(ui){
         G4VisManager *visManager = new G4VisExecutive(); //setup for visuals
         visManager -> Initialize(); //activates g4 visuals
-        
+
+        UImanager->ApplyCommand("/detector/nBlocks 4"); //GUI default layout, 4 blocks sharing 0.5 m of carbon; 4 trackers behind blocks + 3 in front + 1 before the ZDC + 4 additional = 12 planes
+        UImanager->ApplyCommand("/detector/TotalCarbonThickness 0.5");
+        UImanager->ApplyCommand("/detector/nAdditionalTrackers 1");
         UImanager->ApplyCommand("/run/initialize");
         UImanager->ApplyCommand("/vis/open OGL"); //uses opengl
         //UImanager->ApplyCommand("/control/execute 1vis.mac");
@@ -49,9 +74,9 @@ int main(int argc, char** argv)
         UImanager->ApplyCommand("/vis/geometry/set/visibility logicWorld 0 true"); //draws the world box (off by default)
         UImanager->ApplyCommand("/vis/viewer/set/viewpointVector -1 0 0");
         UImanager->ApplyCommand("/vis/viewer/set/upVector 0 1 0");
-        UImanager->ApplyCommand("/vis/viewer/set/targetPoint 0 0 19.5 m"); //centre of about 0.5 to 38.5 m, so the vertical scale just past the box end stays in frame
+        UImanager->ApplyCommand("/vis/viewer/set/targetPoint 0 0 33.5 m"); //centre of the last 8 m block region plus ZDC (about 29 to 38 m)
         UImanager->ApplyCommand("/vis/viewer/addCutawayPlane 0 0 -1 m 0 0 1"); //hides the world box and anything else behind z = -1 m; if the wrong side is cut, flip the normal to 0 0 -1
-        UImanager->ApplyCommand("/vis/viewer/zoomTo 2"); //scene radius is about 34 m, so about 17 m each side of the target
+        UImanager->ApplyCommand("/vis/viewer/zoomTo 7"); //scene radius is about 34 m, so about 5 m each side of the target, frames the last 8 m
         UImanager->ApplyCommand("/vis/viewer/set/autorefresh true"); //changes for new run
         UImanager->ApplyCommand("/vis/scene/add/trajectories smooth"); //draws particle traj
         UImanager->ApplyCommand("/vis/scene/endOfEventAction accumulate"); //accumulates events to 1 run, not rlly needed
