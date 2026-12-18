@@ -288,6 +288,7 @@ static void ReconAngleAllFit(){
             double xVertex, yVertex, zVertex, zBxRecon;
             double resRms, resDRms, impact, impactD, r2, r2D, firstXD, firstYD, lastX, lastY, lastXD, lastYD, resHalfRatioD;
             int tubeBlock;
+            int nSharedPlanes = 0; // the planes of this track's fit on which the event has more than 1 front face tracker hit (the hits of the finder, as nHitPlane<i>): 0 = the track's own planes are clean, whatever the rest of the event holds
             int trackNo = 0, nPlanesUsed = 0, nCEUsed = 0, nOtherUsed = 0, evClass = -1; // trackNo: the order the finder found the track in its event (0 first), planes in the fit, CE child hits and other hits among them, 0 CE only / 1 CE mix / 2 non-CE
             int nProtonUsed = 0, nPionUsed = 0, nKaonUsed = 0, nNucleusUsed = 0; // of the other (non-CE child) hits, those of a proton (pdg 2212), a pi+ or pi-, a K+ or K-, and a nucleus (pdg above 1000000000: d, t, He, ...); the rest of nOtherUsed is any other charged particle
             double tubeZ0, tubeZ1, tubeRadius, tubeX0, tubeY0, tubeX1, tubeY1, thetaNMin, thetaNMax, phiNMid, phiNHalf;
@@ -544,6 +545,13 @@ static void ReconAngleAllFit(){
                     r.zBxRecon = (fit.bxD != 0) ? -fit.x0D/fit.bxD : 0;
 
                     r.nPlanesUsed = int(t.size()); r.nCEUsed = nCEUsed; r.nOtherUsed = nOtherUsed; r.nProtonUsed = nProtonUsed; r.nPionUsed = nPionUsed; r.nKaonUsed = nKaonUsed; r.nNucleusUsed = nNucleusUsed;
+                    r.nSharedPlanes = 0; // the planes of this fit with more than 1 front face hit in the event (evPts, the hits nHitPlane<i> counts), the hit of the track itself included
+                    for (std::size_t i = 0; i < t.size(); i++) {
+                        const int pl = misalign::PlaneOf(planeZ, t.zD[i]);
+                        int nOnPlane = 0;
+                        for (std::size_t c = 0; c < hz.size(); c++) if (misalign::PlaneOf(planeZ, hz[c]) == pl) nOnPlane++;
+                        if (nOnPlane > 1) r.nSharedPlanes++;
+                    }
                     r.evClass = nCEUsed == 0 ? 2 : (nOtherUsed == 0 ? 0 : 1);
                     r.isFromCE = r.evClass <= 1 ? 1 : 0; // the fit used a CE child hit
                     FitQuality(t, fit.x0, fit.y0, fit.bx, fit.by, false, r.resRms, r.r2);
@@ -790,6 +798,7 @@ static void ReconAngleAllFit(){
             tree->Branch("phiLabDBHalf", &cur.phiLabDBHalf);
             tree->Branch("tubeRadius", &cur.tubeRadius);
             tree->Branch("nPlanesUsed", &cur.nPlanesUsed);
+            tree->Branch("nSharedPlanes", &cur.nSharedPlanes); // planes of the fit with more than 1 event hit (0 = clean track, the F9 7_megaCutClean cut)
             tree->Branch("nCEUsed", &cur.nCEUsed);
             tree->Branch("nOtherUsed", &cur.nOtherUsed);
             tree->Branch("evClass", &cur.evClass);

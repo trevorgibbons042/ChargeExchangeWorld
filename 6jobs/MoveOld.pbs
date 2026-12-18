@@ -1,0 +1,27 @@
+#!/bin/bash -l
+#PBS -q backfill
+#PBS -A eic
+#PBS -N MoveOld
+#PBS -l select=1:ncpus=4
+#PBS -l walltime=12:00:00
+#PBS -j oe
+#PBS -m n
+
+# Moves the newPhysics_801_100m_<size> run folders of build/root to /lcrc/group/eic/data/NPol/0.00000_Trevor/newPhysics_801_100m_<size>_old and deletes their raw sim output (output<n>_t<m>.root).
+# A run folder with no cuts/cut_angles_all.root was never analysed: its raw files are kept, so the sim is not lost. The 268 byte output0.root stubs are kept too.
+# Order: delete the raw files, copy the rest (rsync), check the file count, then remove the source folder.
+# Submit: qsub MoveOld.pbs
+SRC=/lcrc/project/eic/tgibbons/G4ChargeExchange/build/root
+DST=/lcrc/group/eic/data/NPol/0.00000_Trevor
+for t in 0.1 0.2 0.4; do
+    s=$SRC/newPhysics_801_100m_${t}m; d=$DST/newPhysics_801_100m_${t}m_old
+    [ -d "$s" ] || { echo "no $s"; continue; }
+    [ -e "$d" ] && { echo "$d exists, skipped"; continue; }
+    for r in $s/*/*block; do
+        if [ -f $r/cuts/cut_angles_all.root ]; then find $r -maxdepth 1 -type f -name 'output*_t*.root' -delete; else echo "kept raw (no cuts): $r"; fi
+    done
+    echo "== $t m: $(du -sh $s | cut -f1) left to copy"
+    rsync -a $s/ $d/ || { echo "rsync failed for $t, source kept"; continue; }
+    ns=$(find $s -type f | wc -l); nd=$(find $d -type f | wc -l)
+    if [ "$ns" = "$nd" ]; then rm -rf $s; echo "moved $t m ($nd files)"; else echo "count differs ($ns vs $nd), source kept"; fi
+done

@@ -18,24 +18,33 @@
 #include "CutFiles.h"
 #include <map>
 #include <fstream>
+#include <mutex>
+#include <algorithm>
 #include <TH2D.h>
 #include <TRandom3.h>
 
 // 6_ReconNew: the event recon of ReconAngleAll.cpp (cuts/cut_angles_all.root): one fit per track the seed and extend finder finds in an event (hits taken off and the finder run again), no cut of any kind.
 // Every plot overlays the three kinds of event (evClass): CE only (every fitted hit a CE child proton), CE mix (CE child hits and other particles), non-CE (no CE child hit).
-// Output: six folders under plots/6_ReconNew_1/ (1_noCuts, 2_KECUT80, 3_nPlanesUsedEven, 4_Theta0_1, 5_avgTrackerHitsPerPlane1, 6_megaCut), the pdfs <n>_<name>.pdf titled with the cuts of the folder.
+// Output: folders under plots/6_ReconNew_1/ (1_noCuts, 2_KECUT80, 3_nPlanesUsedEven, 4_Theta0_1, 5_avgTrackerHitsPerPlane1, 7_megaCutClean, 8_megaCutTube, the default megacut), the pdfs <n>_<name>.pdf titled with the cuts of the folder.
 // Only with USE_BDT=1 in the environment, and with cuts/tmva_scores.root (TmvaApply.cpp, one row per AnglesRaw row in the same order) there are 36 BDT score cuts, -0.50 to 0.20 in steps of 0.02, each with the cut (>=) as its only cut:
 // every cut writes cuts.txt and scan_stats.csv to plots/10_BDTcuts/scan_csv/BDT<cut>/ (F10_BDTCuts.cpp plots the csv files); only the cut whose total recon fit P (pAll) is closest to the true P (PPValue) is run again (mode 42 + its index) into plots/10_BDTcuts/1_BDT<cut>/ with the CE, CE + CE mix and total recon phi fits. No variable plots.
 namespace {
 struct NewRow {
-    double tubeX0, tubeY0, tubeZ0, tubeX1, tubeY1, tubeZ1, thMin, thMax, phHalf, th2Min, th2Max, ph2Half, outTheta, outDTheta, outPhi, outDPhi, thetaRelND, phiRelND, phiRelN, impactD, r2D, resDRms, zdcKEAllD, bdt;
-    int eventID, trackNo, nRecoEv, nMaxPlane, nTrackerHits, nPlanesHit, nPlanesUsed, evClass, nCEUsed, nOtherUsed, nProtonUsed, nPionUsed, nKaonUsed, nNucleusUsed, nCEPart, nOtherPart, nCEReco, nOtherReco;
+    // Every row of AnglesRaw sits in memory (rows below): 1.7e9 rows at 8 blocks and 0.8 m with 2 extra trackers per block, so the row is kept small, 120 bytes (it was 280, and a 0.7 m run with 5 to 8 blocks at 50 GeV ran out of the 250 GB of a node; 152 bytes still did at 1.5e9 rows).
+    // Floats everywhere (relative 6e-8, far below the 1e-5 rad of the fits; the cuts compare zdcKEAllD and tubeRadius to a level that no row sits on), the tube end points only as their centre, the small counts as int8_t or int16_t.
+    float zdcKEAllD, tubeRadius = NAN; // tubeRadius: mm, the 2 sigma fit error of the block line at the block centre (ReconAngleAll.cpp), NAN without a tube
+    float tubeCx, tubeCy, tubeCz, thMin, thMax, phHalf, th2Min, th2Max, ph2Half, outTheta, outDTheta, outPhi, outDPhi, thetaRelND, phiRelND, phiRelN, impactD, r2D, resDRms, bdt; // tubeC: centre of the tube (mean of its two end points), NAN without a tube
+    int eventID;
+    int16_t trackNo, nRecoEv, nMaxPlane, nTrackerHits, nCEPart, nOtherPart, nOtherReco;
+    int8_t nPlanesHit, nPlanesUsed, evClass, nCEUsed, nOtherUsed, nProtonUsed, nPionUsed, nKaonUsed, nNucleusUsed, nCEReco;
+    int8_t nSharedPlanes = 0; // planes of the track's fit with more than 1 event hit (ReconAngleAll.cpp), 0 = clean; only read when AnglesRaw has the column
 };
+static_assert(sizeof(NewRow) <= 120, "NewRow grew: 1.7e9 rows of it must fit in the memory of a node");
 struct NewVar {
     const char* name; const char* title; int bins; double lo, hi; bool logY;
     std::function<double(const NewRow&)> value;
 };
-constexpr double kMegaKePercent = 90.0; // the KE cut of 6_megaCut: tighter than the 80% of 2_KECUT80, it costs about 4% of the CE and takes out much of the background
+constexpr double kMegaKePercent = 90.0; // the KE cut of the megacut folders: tighter than the 80% of 2_KECUT80, it costs about 4% of the CE and takes out much of the background
 constexpr double kKeCutPercent = 80.0; // the KE cut: the smeared all-particle ZDC total (zdcKEAllD, charged and neutral) above this percent of the beam KE (80% of 25 GeV = 20000 MeV)
 // the three curves are cumulative: CE only, CE only + CE mix, and every event (total recon particles)
 const char* ClassLabel(int c){return c == 0 ? "CE recon" : c == 1 ? "CE + CE mix recon" : "total recon particles";}
@@ -72,9 +81,18 @@ void F9_PlotReconNew(){
     gStyle->SetOptStat(0);
     TCanvas c("cReconNew", "", 900, 650);
     c.SetRightMargin(0.04);
-    const Long64_t n = t->GetEntries();
+    const Long64_t nEntries = t->GetEntries();
     // one multithreaded read (ColumnsUnordered, no ordered merge: the rows only need their columns aligned) of the 19 branches used here (not every branch of the tree), then every plot loop below runs over this vector in memory: 48 passes of GetEntry over all branches took hours at 100M events
-    std::vector<NewRow> rows(n);
+    // F9_MEGACUT_ONLY=1 (qsub -v): only the rows that pass the 8_megaCutTube cut are kept, so a run with 2e9 rows (250 GB at 120 bytes) fits in the memory of a node. Only folder 8_megaCutTube is made (the other folders and 7_megaCutClean, 6_nReconstructedTracksInEvent1 and the BDT folders are skipped; nRecoEv is not set), plot.sh's check of the six scan_stats.csv does not apply.
+    const auto settings = ReadSettings(); // settings.csv of the sim, read once
+    const char* megaEnv = gSystem->Getenv("F9_MEGACUT_ONLY");
+    const bool megaOnly = megaEnv && *megaEnv && std::string(megaEnv) != "0";
+    EventCut pre; // the cut of mode 102 (below), applied to every row as it is read
+    pre.ke = kMegaKePercent / 100.0 * settings.at("BeamKE"); pre.theta = true; pre.thLo = 0.0; pre.thHi = 1.0; pre.cleanTrack = true; pre.tubeMax = kMegaTubeMax; pre.minPlanes = MegaTubeMinPlanes(settings);
+    std::vector<NewRow> rows;
+    if (!megaOnly) rows.resize((size_t)nEntries);
+    std::mutex keptMutex;
+    std::vector<std::pair<ULong64_t, NewRow>> kept; // megaOnly: the passing rows with their entry number, put back in entry order below
     ROOT::EnableImplicitMT(NThreads()); // implicit MT: ColumnsUnordered reads the tree on all the threads (NThreads: ANA_NTHREADS, FitCore.h, only returns the count)
     // the BDT score of every row (cuts/tmva_scores.root, TmvaApply.cpp, one row per AnglesRaw row in the same order). Not a friend tree: that made the read of AnglesRaw single-threaded.
     // The scores are read on all the threads with their entry numbers (bdtByEntry), AnglesRaw is read with its own entry number, and the two meet on it. Without that file, or with another row count, there are no BDT folders.
@@ -97,12 +115,16 @@ void F9_PlotReconNew(){
         if (!(pf >> tmvaEvery) || tmvaEvery < 1){tmvaEvery = 1; Warning("F9_PlotReconNew", "no cuts/tmva_prescale.txt (rerun TmvaSplit.cpp): the BDT cut folders keep the events the BDT trained on");}
     }
     std::vector<std::string> colNames = {"outTheta", "outDTheta", "outPhi", "outDPhi", "thetaRelND", "phiRelND", "impactD", "r2D", "resDRms", "zdcKEAllD", "nPlanesUsed", "evClass", "nCEUsed", "nOtherUsed", "nProtonUsed", "nPionUsed", "nKaonUsed", "nNucleusUsed", "nMaxChargedPerPlaneEv", "nTrackerHitsEv", "nPlanesHitEv", "thetaRelNDMin", "thetaRelNDMax", "phiRelNDHalf", "thetaRelNDBMin", "thetaRelNDBMax", "phiRelNDBHalf", "fEvent", "tubeX0", "tubeY0", "tubeZ0", "tubeX1", "tubeY1", "tubeZ1", "trackNo", "nCEPartEv", "nOtherPartEv", "nCERecoEv", "nOtherRecoEv", "phiRelN"};
+    colNames.push_back("tubeRadius"); // column 40 (the 8_megaCutTube cut)
+    const bool haveShared = t->GetBranch("nSharedPlanes") != nullptr; // ReconAngleAll.cpp of this version; without it 7_megaCutClean is skipped
+    if (haveShared) colNames.push_back("nSharedPlanes"); // column 41, before entryNo
     if (haveBdt) colNames.push_back("entryNo"); // the entry number of the row in AnglesRaw, the key of bdtByEntry
     // one multithreaded pass over AnglesRaw (ForEachRowMT, TreeColumns.h): each row writes its own rows[entryNo], so no column vectors sit in memory next to rows
     // (reading groups of 9 columns in chunks of 40M entries took about 15 passes at 100M rows, 35 at 272M, each with a JIT entryNo filter)
     const size_t nCol = colNames.size();
     ForEachRowMT(t, colNames, "", [&](ULong64_t entry, const ROOT::RVecD& cv){
-        NewRow& x = rows[(size_t)entry];
+        NewRow local{};
+        NewRow& x = megaOnly ? local : rows[(size_t)entry];
         if (!haveBdt) x.bdt = NAN;
         for (size_t c = 0; c < nCol; c++){
             const double v = cv[c];
@@ -135,31 +157,44 @@ void F9_PlotReconNew(){
                 case 25: x.th2Max = v * rad; break;
                 case 26: x.ph2Half = v; break;
                 case 27: x.eventID = (int)v; break;
-                case 28: x.tubeX0 = v; break;
-                case 29: x.tubeY0 = v; break;
-                case 30: x.tubeZ0 = v; break;
-                case 31: x.tubeX1 = v; break;
-                case 32: x.tubeY1 = v; break;
-                case 33: x.tubeZ1 = v; break;
+                case 28: x.tubeCx = 0.5 * v; break; // 28 to 33: the two end points of the tube, kept as their centre
+                case 29: x.tubeCy = 0.5 * v; break;
+                case 30: x.tubeCz = 0.5 * v; break;
+                case 31: x.tubeCx += 0.5 * v; break;
+                case 32: x.tubeCy += 0.5 * v; break;
+                case 33: x.tubeCz += 0.5 * v; break;
                 case 34: x.trackNo = (int)v; break;
                 case 35: x.nCEPart = (int)v; break;
                 case 36: x.nOtherPart = (int)v; break;
                 case 37: x.nCEReco = (int)v; break;
                 case 38: x.nOtherReco = (int)v; break;
                 case 39: x.phiRelN = v; break; // the true position fit phi of the track in the est neutron frame (the block miss of PhiErrFits.h)
-                case 40: x.bdt = bdtByEntry[(size_t)v]; break; // only there with haveBdt (entryNo is the last column)
+                case 40: x.tubeRadius = v; break;
+                case 41: if (haveShared) x.nSharedPlanes = (int)v; else x.bdt = bdtByEntry[(size_t)v]; break; // nSharedPlanes with haveShared, else entryNo
+                case 42: x.bdt = bdtByEntry[(size_t)v]; break; // only there with haveBdt and haveShared (entryNo is the last column)
                 }
         }
+        if (megaOnly && PassEventCut(pre, x.zdcKEAllD, x.nPlanesUsed, 0, x.thetaRelND * rad, x.nPlanesHit, x.nTrackerHits, x.nSharedPlanes, x.tubeRadius)){
+            std::lock_guard<std::mutex> lock(keptMutex);
+            kept.emplace_back(entry, local);
+        }
     });
+    if (megaOnly){
+        std::sort(kept.begin(), kept.end(), [](const std::pair<ULong64_t, NewRow>& a, const std::pair<ULong64_t, NewRow>& b){return a.first < b.first;});
+        rows.reserve(kept.size());
+        for (const auto& k : kept) rows.push_back(k.second);
+        std::vector<std::pair<ULong64_t, NewRow>>().swap(kept);
+        printf(">>> F9_MEGACUT_ONLY: %zu of %lld rows pass the 8_megaCutTube cut\n", rows.size(), (long long)nEntries);
+    }
     // fits per event: the number of rows with the same fEvent (one row per fit), counted in an array indexed by the event number; the nReconstructedTracksInEvent plot (reconstructed particles per event, not only protons) reads it on the first fit of every event
-    {
+    if (!megaOnly){
         int maxEv = 0;
         for (const auto& r : rows) if (r.eventID > maxEv) maxEv = r.eventID;
         std::vector<unsigned char> perEvent((size_t)maxEv + 1, 0);
         for (const auto& r : rows) if (r.eventID >= 0 && perEvent[r.eventID] < 255) perEvent[r.eventID]++;
         for (auto& r : rows) r.nRecoEv = r.eventID >= 0 ? perEvent[r.eventID] : 0;
     } // 35 columns of every row (36 GB at 128M rows) are not needed once rows is filled
-    const auto settings = ReadSettings(); // settings.csv of the sim, read once
+    const Long64_t n = (Long64_t)rows.size(); // the rows in memory (all of AnglesRaw, or the megacut rows with F9_MEGACUT_ONLY)
     if (settings.count("PPValue")) gPTrue = settings.at("PPValue"); // the true P, for the pull on the phi fit pages
     const double apScale = settings.at("APScale");
     const double keCut = kKeCutPercent / 100.0 * settings.at("BeamKE"); // whole events whose smeared total ZDC KE (zdcKEAllD, all particles) is not above kKeCutPercent of the beam KE are not drawn or counted
@@ -169,14 +204,20 @@ void F9_PlotReconNew(){
     const bool scanOnly = scanEnv && *scanEnv && std::string(scanEnv) != "0"; // SCAN_ONLY set: write only cuts.txt and scan_stats.csv of every folder, no pdf (SubmitPlotNew.sh)
     // plots/6_ReconNew_1/1_noCuts (every event; its KE plot alone shows the events above the KE cut) and plots/6_ReconNew_1/2_KECUT80 (every plot with the 80% KE cut).
     const int maxPlanes = MaxTrackerHits(); // every tracker plane of the stack (FitCore.h): 2 per block plus nAdditionalTrackers in each gap behind a block (12 for 1 block with 10 extra); 2 * nBlocks cut nearly every CE fit once there are additional trackers
-    // Every folder after 2_ has one cut of its own, 6_megaCut has them all:
+    // Every folder after 2_ has one cut of its own, the megacut folders 7_ and 8_ have several:
     // 3_nPlanesUsedEven: a whole-event cut on the planes in the fit, an even number and at most every plane of the stack (EvenHits, FitCore.h)
     // 4_Theta0_1: the block fit theta in the est neutron frame (the thetaBlock plot) from 0 to 1 degree
     // 5_avgTrackerHitsPerPlane1: on average one charged tracker hit per hit plane (nTrackerHitsEv == planes hit, the avgTrackerHitsPerPlane plot at 1)
-    // 6_megaCut: the KE cut (90%), theta 0 to 1 degree and the average of 1 hit per plane and exactly 1 recon track in the event and at least 3 planes in the fit, all together
+    // 7_megaCutClean: KE 90%, theta 0 to 1 degree, no other hit on the track's own planes, exactly 1 recon track in the event, at least 3 planes in the fit
+    // 8_megaCutTube, the default megacut: KE 90%, theta 0 to 1 degree, no other hit on the track's own planes, at least 3 planes in the fit and the tube radius of the track at most kMegaTubeMax (FitCore.h), no track count
     // modes 6 to 41: the BDT score cut -0.50 to 0.20 in steps of 0.02 (plots/10_BDTcuts), only when the scores are there
-    std::vector<int> modes = {0, 1, 2, 3, 4, 5, 100}; // mode 100: 6_nReconstructedTracksInEvent1, the events with exactly 1 reconstructed track
+    std::vector<int> modes = {0, 1, 2, 3, 4, 100}; // mode 100: 6_nReconstructedTracksInEvent1, the events with exactly 1 reconstructed track
+    if (haveShared){ // both megacut folders need the own plane rule (nSharedPlanes of ReconAngleAll.cpp of this version)
+        modes.push_back(102); // mode 102: 8_megaCutTube, the default megacut: KE 90%, theta 0 to 1, the own plane rule, 3+ planes and the tube radius at most kMegaTubeMax (FitCore.h), no track count
+        modes.push_back(101); // mode 101: 7_megaCutClean, the megaCut with the per track rule (every plane of the track's fit has exactly 1 event hit, nSharedPlanes == 0) in place of 1 hit per plane and exactly 1 recon track in the event
+    }
     if (haveBdt) for (int m = 6; m < 42; m++) modes.push_back(m);
+    if (megaOnly) modes = {102}; // only the rows of 8_megaCutTube are in memory
     // The CE sample is fitted at the true CE angle (ChargeExchange_values, below). That tree does not depend on the folder, so it is opened and read once here, not once per folder.
     TTree* ceT = OpenCut("cuts/cut_CE.root", "ChargeExchange_values");
     gROOT->cd();
@@ -188,19 +229,22 @@ void F9_PlotReconNew(){
     }
     for (size_t mi = 0; mi < modes.size(); mi++){
     const int mode = modes[mi]; // modes 42 to 77: the BDT cut with the P closest to the true P, run again with its fit pdfs (pushed below after the last BDT cut)
-    const bool mega = mode == 5;
+    const bool clean = mode == 101 || mode == 102; // both megacut folders: the per track rule (EventCut::cleanTrack)
+    const bool tubeCut = mode == 102; // 8_megaCutTube: KE 90%, theta 0 to 1, the own plane rule (cleanTrack, 3+ planes) and the tube radius cut, no track count
+    const bool ownP = mode == 101; // 7_megaCutClean shows the P of its own fit; the budget of PErrorBudget.cpp belongs to 8_megaCutTube (the default megacut)
+    const bool mega = tubeCut || clean; // both megacut folders get the same fits, pages and sweeps
     const bool oneTrack = mode == 100; // only events with exactly one reconstructed track (nRecoEv, the rows of the event)
-    const bool bdtMode = mode >= 6 && !oneTrack;
+    const bool bdtMode = mode >= 6 && mode < 100; // 100 and 101 are not BDT cuts
     const int bdtHund = bdtMode ? -50 + 2 * (mode >= 42 ? mode - 42 : mode - 6) : 0; // the cut in hundredths, so a cut of 0 is exactly 0
     const double bdtCut = bdtHund / 100.0;
-    const int bdtFullNo = (mode >= 42 && !oneTrack) ? 1 : 0; // the one cut with a plot folder, the one whose total recon P is closest to the true P
+    const int bdtFullNo = (mode >= 42 && mode < 100) ? 1 : 0; // the one cut with a plot folder, the one whose total recon P is closest to the true P
     const bool bdtFull = bdtFullNo > 0;
     const std::string bdtStat = Form("plots/10_BDTcuts/scan_csv/BDT%.2f", bdtCut); // cuts.txt and scan_stats.csv of every BDT cut
     const bool ke80 = mode == 1 || mega, evenPlanes = mode == 2, // not in the megaCut: it cost about 40% of the CE for almost no purity
-         theta01 = mode == 3 || mega, avgOne = mode == 4 || mega, firstTrack = mega;
+         theta01 = mode == 3 || mega, avgOne = mode == 4, firstTrack = mode == 101; // 7_megaCutClean has firstTrack and the track rule EventCut::cleanTrack, 8_megaCutTube only cleanTrack (and the tube level)
     const double keCutMode = mega ? kMegaKePercent / 100.0 * settings.at("BeamKE") : keCut; // this folder's KE cut (the megaCut has its own percent)
     const std::string kePctMode = mega ? Form("%.0f", kMegaKePercent) : kePct;
-    const std::string dir = oneTrack ? "plots/6_ReconNew_1/6_nReconstructedTracksInEvent1" : mode == 0 ? "plots/6_ReconNew_1/1_noCuts" : mode == 1 ? "plots/6_ReconNew_1/2_KECUT" + kePct : mode == 2 ? "plots/6_ReconNew_1/3_nPlanesUsedEven" : mode == 3 ? "plots/6_ReconNew_1/4_Theta0_1" : mode == 4 ? "plots/6_ReconNew_1/5_avgTrackerHitsPerPlane1" : mode == 5 ? "plots/6_ReconNew_1/6_megaCut" : bdtFull ? std::string(Form("plots/10_BDTcuts/%d_BDT%.2f", bdtFullNo, bdtCut)) : bdtStat;
+    const std::string dir = oneTrack ? "plots/6_ReconNew_1/6_nReconstructedTracksInEvent1" : mode == 0 ? "plots/6_ReconNew_1/1_noCuts" : mode == 1 ? "plots/6_ReconNew_1/2_KECUT" + kePct : mode == 2 ? "plots/6_ReconNew_1/3_nPlanesUsedEven" : mode == 3 ? "plots/6_ReconNew_1/4_Theta0_1" : mode == 4 ? "plots/6_ReconNew_1/5_avgTrackerHitsPerPlane1" : mode == 101 ? "plots/6_ReconNew_1/7_megaCutClean" : mode == 102 ? "plots/6_ReconNew_1/8_megaCutTube" : bdtFull ? std::string(Form("plots/10_BDTcuts/%d_BDT%.2f", bdtFullNo, bdtCut)) : bdtStat;
     const std::string statDir = bdtMode ? bdtStat : dir; // where cuts.txt and scan_stats.csv go
     const std::string infoDir = dir + "/1_additionalinfo"; // the main plot (KEEnd) in the folder, the other plots in 1_additionalinfo, the polarization fits of the megaCut in 2_phi_cosfit
     gSystem->mkdir((bdtMode ? dir : infoDir).c_str(), true); gSystem->mkdir(statDir.c_str(), true); // the BDT folders have no variable plots, so no 1_additionalinfo
@@ -209,11 +253,12 @@ void F9_PlotReconNew(){
     if (ke80) ec.ke = keCutMode;
     if (evenPlanes){ec.even = true; ec.maxPlanes = maxPlanes;}
     if (theta01){ec.theta = true; ec.thLo = 0.0; ec.thHi = 1.0;} // NAN (no tube) fails too
-    ec.avgOne = avgOne; ec.firstTrack = firstTrack;
+    ec.avgOne = avgOne; ec.firstTrack = firstTrack; ec.cleanTrack = clean;
+    if (tubeCut){ec.tubeMax = kMegaTubeMax; ec.minPlanes = MegaTubeMinPlanes(settings);} // the radius cut and at least nAdditionalTrackers + 3 planes (FitCore.h: the last block has at most nAdditionalTrackers + 2, its radius sits on the 0.275 mm edge)
     const auto passes = [&](const NewRow& x){
         if (bdtMode && !(std::isfinite(x.bdt) && x.bdt >= bdtCut)) return false;
         if (bdtMode && tmvaEvery > 1 && x.eventID % tmvaEvery == 0) return false; // an event the BDT trained on
-        if (!PassEventCut(ec, x.zdcKEAllD, x.nPlanesUsed, x.nRecoEv, x.thetaRelND * rad, x.nPlanesHit, x.nTrackerHits)) return false;
+        if (!PassEventCut(ec, x.zdcKEAllD, x.nPlanesUsed, x.nRecoEv, x.thetaRelND * rad, x.nPlanesHit, x.nTrackerHits, x.nSharedPlanes, x.tubeRadius)) return false;
         if (oneTrack && x.nRecoEv != 1) return false;
         return true;
     };
@@ -223,6 +268,8 @@ void F9_PlotReconNew(){
     if (theta01) cutText += ", theta 0 to 1 degree";
     if (avgOne) cutText += ", average tracker hits per hit plane = 1";
     if (firstTrack) cutText += ", exactly 1 reconstructed track in the event, at least 3 planes in the fit";
+    if (clean) cutText += ", exactly 1 tracker hit on every plane of the track's own fit (other planes of the event not checked), at least 3 planes in the fit";
+    if (tubeCut) cutText += Form(", at least %d planes in the fit, tube radius of the track (2 sigma fit error of the block line at the block centre) at most %.4g mm", ec.minPlanes, ec.tubeMax);
     if (oneTrack) cutText += ", exactly 1 reconstructed track in the event";
     if (bdtMode) cutText += Form(", BDT score >= %.2f (TmvaApply.cpp), no other cut", bdtCut);
     if (bdtMode && tmvaEvery > 1) cutText += Form(", events the BDT trained on (fEvent %% %d == 0) left out", tmvaEvery);
@@ -353,8 +400,8 @@ void F9_PlotReconNew(){
         // the events are the CE recon events that pass this folder's cuts (evClass 0 and cutExpr, matched by fEvent), only the angle of each is the true one. The rows go to a small file so Columns reads them on all the threads.
         double smearBias = 0; // the signed A_eff bias of the recon theta: the CE recon events of this folder, mean AP at the recon block theta minus mean AP at the true CE theta; it is corrected in A_eff and P of the two recon fits and quoted apart from the uncertainty (the CE fit uses the true angle)
         double budgetP = 0, budgetSyst = NAN; // the P of the plain unbinned fit and the syst of the budget (PErrorBudget.cpp), for the syst of the avgcos pages
-        std::string budgetText; // P +- stat +- syst of the total recon fit of 6_megaCut, from PErrorBudget.cpp (plots/11_errorBudget, run before F9 by plot.sh); empty without it, the plot keeps the P of its own fit
-        if (mega){
+        std::string budgetText; // P +- stat +- syst of the total recon fit of 8_megaCutTube, from PErrorBudget.cpp (plots/11_errorBudget, run before F9 by plot.sh); empty without it, the plot keeps the P of its own fit
+        if (mega && !ownP){ // the budget is the one of 8_megaCutTube: 7_megaCutClean shows the P of its own fit
             std::ifstream bin("plots/11_errorBudget/P_result.csv");
             std::string bl; double bp = 0, bs = 0, bd = 0; int got = 0; // the rows item P, quantity P / sigma_stat / delta_syst (item,quantity,value,error,note)
             while (std::getline(bin, bl)){
@@ -403,9 +450,9 @@ void F9_PlotReconNew(){
                         m2[0]->Fill(thE, thL); m2[1]->Fill(phE, phL); m2[2]->Fill(flatBin(thE, phE, tMaxM) + 0.5, flatBin(thL, phL, tMaxM) + 0.5);
                     }
                     const auto it = byEvent.find((long long)x.eventID);
-                    if (it == byEvent.end() || !std::isfinite(x.tubeZ0) || !std::isfinite(x.tubeZ1)) continue;
+                    if (it == byEvent.end() || !std::isfinite(x.tubeCz)) continue;
                     const double tx = ce[4][it->second], ty = ce[5][it->second], tz = ce[6][it->second];
-                    const double ex = 0.5 * (x.tubeX0 + x.tubeX1), ey = 0.5 * (x.tubeY0 + x.tubeY1), ez = 0.5 * (x.tubeZ0 + x.tubeZ1);
+                    const double ex = x.tubeCx, ey = x.tubeCy, ez = x.tubeCz;
                     const double thT = std::acos(std::max(-1.0, std::min(1.0, tz / std::sqrt(tx * tx + ty * ty + tz * tz)))) * rad, thN = std::acos(std::max(-1.0, std::min(1.0, ez / std::sqrt(ex * ex + ey * ey + ez * ez)))) * rad;
                     const double phT = wrap360(std::atan2(ty, tx) * rad), phN = wrap360(std::atan2(ey, ex) * rad);
                     if (thT < tMaxN && thN < tMaxN){
@@ -445,7 +492,7 @@ void F9_PlotReconNew(){
                 for (int a = 0; a < 3; a++){delete m2[a]; delete m3[a];}
             }
         }
-        double nFit[3] = {0, 0, 0}, pFitV[3] = {0, 0, 0}, eFitV[3] = {0, 0, 0}, pRawV[3] = {0, 0, 0}, statV[3] = {0, 0, 0}, systV[3] = {0, 0, 0}; // pFitV, eFitV: P with the biases corrected and its uncertainty; pRawV: P of the fit before the correction
+        double nFit[3] = {0, 0, 0}, pFitV[3] = {0, 0, 0}, eFitV[3] = {0, 0, 0}, pRawV[3] = {0, 0, 0}, statV[3] = {0, 0, 0}, systV[3] = {0, 0, 0}, biasSmearV[3] = {0, 0, 0}, biasPhiV[3] = {0, 0, 0}; // pFitV, eFitV: P with the biases corrected and its uncertainty; pRawV: P of the fit before the correction
         { // every folder
             // scan_stats.csv of the folder, the numbers of the block scan plots (PlotBlockScan.cpp), one row: signal = events with a CE hit (evClass 0 and 1, CE + CE mix), background = non-CE events (evClass 2).
             // sAll, bAll count every recon event with no cut, nS, nB the ones that pass the cuts of this folder (passes); meanA is the mean A_eff at the recon block theta of the signal events in the cuts;
@@ -512,14 +559,15 @@ void F9_PlotReconNew(){
                 const PFit uf = UnbinnedP(phF, aF, kBlockPhiLo, kBlockPhiHi, nullptr, true, &q1, &q2);
                 pFitV[s] = uf.p; eFitV[s] = uf.err; pRawV[s] = uf.pRaw;
                 statV[s] = uf.errFit; // statistics: the likelihood (the spread of AP over the tracks is not a random error)
+                biasSmearV[s] = SplitPErr(uf).biasSmear; biasPhiV[s] = SplitPErr(uf).biasPhi; // the known shifts of P, not in statV or systV
                 systV[s] = SplitPErr(uf).syst; // the same split as the phi fit pages (FitCore.h SplitPErr): theta ranges both, beam, model coefficients and A stat; the phi dilution is corrected in P, not an error
             }
             if (nFit[2] >= 10 && std::fabs(eFitV[2] - std::sqrt(statV[2] * statV[2] + systV[2] * systV[2])) > 0.01 * eFitV[2]) printf("WARNING scan_stats errAll %.6f differs from sqrt(statAll^2 + systAll^2) %.6f by more than 1 percent (%s)\n", eFitV[2], std::sqrt(statV[2] * statV[2] + systV[2] * systV[2]), statDir.c_str());
             std::ofstream scan(statDir + "/scan_stats.csv");
             scan.precision(10); // counts of millions and 250M neutrons stay whole numbers
-            scan << "nBlocks,TotalNeutrons,PPValue,nCETrue,sAll,bAll,nS,nB,meanA,nFitCEMix,pCEMix,errCEMix,nFitAll,pAll,errAll,nFitCE,pCE,errCE,sCEOnly,nCEOnly,meanACEOnly,pRawAll,pRawCE,statAll,systAll,statCE,systCE,sigmaDPhi,nDPhi\n"; // sigmaDPhi, nDPhi (the last two columns): std dev in degrees of recon phi minus true CE phi of the CE only tracks in the cuts, and their number; // statAll, systAll, statCE, systCE (the last four columns): errAll and errCE split into the statistics and the systematic part as printed on the phi fit pages; pRawAll, pRawCE are the P of the total recon and CE fits before the bias correction (pAll, pCE are corrected); // sCEOnly, nCEOnly, meanACEOnly (CE only tracks, evClass 0) are after the CE fit columns; the CE columns are last so older readers (PlotBlockScan.cpp reads the first 15, columns 16 to 18 only if present) still work
+            scan << "nBlocks,TotalNeutrons,PPValue,nCETrue,sAll,bAll,nS,nB,meanA,nFitCEMix,pCEMix,errCEMix,nFitAll,pAll,errAll,nFitCE,pCE,errCE,sCEOnly,nCEOnly,meanACEOnly,pRawAll,pRawCE,statAll,systAll,statCE,systCE,sigmaDPhi,nDPhi,biasSmearAll,biasPhiAll\n"; // biasSmearAll, biasPhiAll (the last two columns): the known shifts of P of the total recon fit (theta smear, est n phi range), not in statAll or systAll; sigmaDPhi, nDPhi (the two columns before): std dev in degrees of recon phi minus true CE phi of the CE only tracks in the cuts, and their number; // statAll, systAll, statCE, systCE (the last four columns): errAll and errCE split into the statistics and the systematic part as printed on the phi fit pages; pRawAll, pRawCE are the P of the total recon and CE fits before the bias correction (pAll, pCE are corrected); // sCEOnly, nCEOnly, meanACEOnly (CE only tracks, evClass 0) are after the CE fit columns; the CE columns are last so older readers (PlotBlockScan.cpp reads the first 15, columns 16 to 18 only if present) still work
             scan << settings.at("nBlocks") << "," << settings.at("TotalNeutrons") << "," << settings.at("PPValue") << "," << byEvent.size() << "," << sAll << "," << bAll << "," << nS << "," << nB << "," << (nA > 0 ? sumA / nA : 0.0) << ","
-                 << nFit[1] << "," << pFitV[1] << "," << eFitV[1] << "," << nFit[2] << "," << pFitV[2] << "," << eFitV[2] << "," << nFit[0] << "," << pFitV[0] << "," << eFitV[0] << "," << s0All << "," << n0 << "," << (nA0 > 0 ? sumA0 / nA0 : 0.0) << "," << pRawV[2] << "," << pRawV[0] << "," << statV[2] << "," << systV[2] << "," << statV[0] << "," << systV[0] << "," << (nD > 1 ? std::sqrt(std::max(0.0, sD2 / nD - (sD / nD) * (sD / nD))) : 0.0) << "," << nD << "\n";
+                 << nFit[1] << "," << pFitV[1] << "," << eFitV[1] << "," << nFit[2] << "," << pFitV[2] << "," << eFitV[2] << "," << nFit[0] << "," << pFitV[0] << "," << eFitV[0] << "," << s0All << "," << n0 << "," << (nA0 > 0 ? sumA0 / nA0 : 0.0) << "," << pRawV[2] << "," << pRawV[0] << "," << statV[2] << "," << systV[2] << "," << statV[0] << "," << systV[0] << "," << (nD > 1 ? std::sqrt(std::max(0.0, sD2 / nD - (sD / nD) * (sD / nD))) : 0.0) << "," << nD << "," << biasSmearV[2] << "," << biasPhiV[2] << "\n";
         }
         if (bdtMode && mode == 41 && !scanOnly){ // every BDT cut is scanned: the cut with the smallest total recon P error (eAll) gets its fit pdfs, not the one closest to the true P (review/round1/C_referee.md finding 5)
             int best = -1; double bestErr = 1e300;
@@ -570,7 +618,7 @@ void F9_PlotReconNew(){
         }
         if (scanOnly || (bdtMode && !bdtFull)) continue; // the plots below are not wanted
         // avgcos and chi2_2d fits (PhiErrFits.h) of the CE recon tracks (k = 0) and the total recon tracks (k = 2) at the block angle in the est neutron frame, with the phi error of every track: the est n range half width and the block miss
-        // (|block phi - true position fit phi|), and for the CE recon tracks the est n phi - true n phi of the sim for the horizontal bar of every theta slice. The syst is the one of the budget (total recon of 6_megaCut only), else the pages show the stat error.
+        // (|block phi - true position fit phi|), and for the CE recon tracks the est n phi - true n phi of the sim for the horizontal bar of every theta slice. The syst is the one of the budget (total recon of 8_megaCutTube only), else the pages show the stat error.
         const auto phiErrPages = [&](int k){
             std::vector<PhiTrackIn> trk; AMean aM, aCE; // aCE: the A of the CE fit at the true angle (LastAP of the CE recon tracks), the A_avg of 1_phiBlock_cosfit_CE.pdf
             for (const NewRow& x : rows){
@@ -585,12 +633,45 @@ void F9_PlotReconNew(){
             if (trk.size() < 10) return;
             aM.smearBias = smearBias;
             const double A0 = k == 0 ? aCE.Corrected() : aM.Corrected(), errA = k == 0 ? aCE.Err() : aM.Err(), pTrue = settings.at("PPValue");
-            const double syst = mega && k == 2 ? budgetSyst : NAN;
+            const double syst = mega && !ownP && k == 2 ? budgetSyst : NAN;
             const std::string what = std::string(sampleName[k]) + " at the recon block angle" + cutText; // cutText starts with ", "
             const std::string base = Form("%s/2_phi_cosfit/%d_phiBlock_cosfit_%s", dir.c_str(), k + 1, sampleFile[k]);
             Chi2CellPages(trk, base + "_chi2_2d.pdf", what, A0, errA, pTrue, syst);
             AvgCosPages(trk, base + "_avgcos.pdf", what, A0, errA, pTrue, syst, budgetP);
         };
+        if (!bdtMode || bdtFull){ // the CE recon protons (evClass 0) of this folder fitted at the recon block angle in the est neutron frame, A_eff at the recon block theta: the middle of the three P fits (1_ CE at the physics list angle, this one, 3_ all recon particles in the cut)
+            const auto ceRows = MapRows(n, [&](Long64_t a, Long64_t z){
+                std::vector<Long64_t> v;
+                for (Long64_t i = a; i < z; i++) if (inFit(rows[i], 0)) v.push_back(i);
+                return v;
+            });
+            std::vector<std::vector<double>> fitCols(8); // phi, theta, rThMin, rThMax, rPhHalf, r2ThMin, r2ThMax, r2PhHalf
+            for (const auto& v : ceRows) for (const Long64_t i : v){
+                const NewRow& x = rows[i];
+                fitCols[0].push_back(x.phiRelND * rad); fitCols[1].push_back(x.thetaRelND * rad);
+                fitCols[2].push_back(x.thMin); fitCols[3].push_back(x.thMax); fitCols[4].push_back(x.phHalf);
+                fitCols[5].push_back(x.th2Min); fitCols[6].push_back(x.th2Max); fitCols[7].push_back(x.ph2Half);
+            }
+            { // why P drops from the physics list angle to the block angle on the same CE tracks: the moment estimator P = sum cos(phi) / sum(A cos^2(phi)) with the physics list or the block phi and A, printed (the 4 combinations), and the mean cos of the phi miss
+                double sc[4] = {0, 0, 0, 0}, sd[4] = {0, 0, 0, 0}, cDphi = 0, nM = 0;
+                for (const auto& v : ceRows) for (const Long64_t i : v){
+                    const NewRow& x = rows[i];
+                    const auto it = byEvent.find((long long)x.eventID);
+                    if (it == byEvent.end()) continue;
+                    const double phP = ce[1][it->second] * M_PI / 180, phB = x.phiRelND, aP = ce[3][it->second], aB = aeffOf(x).a;
+                    cDphi += std::cos(phB - phP); nM++;
+                    const double cP = std::cos(phP), cB = std::cos(phB);
+                    sc[0] += cP; sd[0] += aP * cP * cP; sc[1] += cB; sd[1] += aB * cB * cB; sc[2] += cB; sd[2] += aP * cB * cB; sc[3] += cP; sd[3] += aB * cP * cP;
+                }
+                if (nM > 0) printf(">>> CE P drop (%s, %.0f CE tracks of the fit): moment estimator P physics phi + physics A %.4f | block phi + block A %.4f | block phi + physics A %.4f | physics phi + block A %.4f, mean cos(block phi - physics phi) %.4f\n", cutText.c_str(), nM, sc[0] / sd[0], sc[1] / sd[1], sc[2] / sd[2], sc[3] / sd[3], cDphi / nM);
+            }
+            if (fitCols[0].size() >= 10){
+                PhiCosFit(&c, nullptr, "phiRelNDdeg", "thetaDeg", "", Form("hPhiNew_%d_ceblock", mode),
+                          std::string(sampleName[0]) + ", RECONPHIBL_ESTNEU Distribution, at the recon block angle in the est neutron frame, A_{eff} at the recon block #theta" + cutText, dir + "/2_phi_cosfit/6_phiBlock_cosfit_CE_blockangle.pdf",
+                          {}, "", {"rThMin", "rThMax", "rPhHalf"}, {"r2ThMin", "r2ThMax", "r2PhHalf"}, ClassColor(0), smearBias, 33, std::string(), &fitCols);
+                made++;
+            }
+        }
         for (int k = 0; k < (mega || bdtFull ? 3 : 2); k++){
             number++;
             if ((k == 0 || k == 2) && (!bdtMode || bdtFull)) phiErrPages(k);
@@ -629,7 +710,7 @@ void F9_PlotReconNew(){
                 }
                 PhiCosFit(&c, nullptr, "phiRelNDdeg", "thetaDeg", "", phiHist,
                           std::string(sampleName[k]) + ", RECONPHIBL_ESTNEU Distribution, A_{eff} at the recon block #theta" + cutText, phiPdf,
-                          {}, "", {"rThMin", "rThMax", "rPhHalf"}, {"r2ThMin", "r2ThMax", "r2PhHalf"}, ClassColor(k), smearBias, 33, mega && k == 2 ? budgetText : std::string(), &fitCols);
+                          {}, "", {"rThMin", "rThMax", "rPhHalf"}, {"r2ThMin", "r2ThMax", "r2PhHalf"}, ClassColor(k), smearBias, 33, mega && !ownP && k == 2 ? budgetText : std::string(), &fitCols);
             }
             made++;
             if (k == 2 && !bdtMode){ // the all recon fit again for 10 random 50% subsamples (no replacement, fixed seeds), one page each, then a page of the 10 P values, to see the effect of the statistics
@@ -886,5 +967,5 @@ void F9_PlotReconNew(){
         made++;
     }
     }
-    printf(">>> F9_PlotReconNew: %d plots in plots/6_ReconNew_1 (1_noCuts, 2_KECUT%s, 3_ to 5_ one cut each, 6_megaCut)%s\n", made, kePct.c_str(), haveBdt ? ", BDT cut folders in plots/10_BDTcuts" : ", no cuts/tmva_scores.root so no BDT folders");
+    printf(">>> F9_PlotReconNew: %d plots in plots/6_ReconNew_1 (1_noCuts, 2_KECUT%s, 3_ to 5_ one cut each, 7_megaCutClean, 8_megaCutTube)%s\n", made, kePct.c_str(), haveBdt ? ", BDT cut folders in plots/10_BDTcuts" : ", no cuts/tmva_scores.root so no BDT folders");
 }

@@ -16,7 +16,7 @@ cd $BASE/build/root || exit 1
 [ -d $RUN ] || { echo "skip $RUN (no folder)"; exit 1; }
 ls $RUN/output*_t*.root > /dev/null 2>&1 && { echo "skip $RUN (sim output still there, run not finished)"; exit 1; }
 [ -s $RUN/cuts/cut_angles_all.root ] || { echo "skip $RUN (no cuts/cut_angles_all.root)"; exit 1; }
-[ -s $RUN/plots/6_ReconNew_1/6_megaCut/scan_stats.csv ] || { echo "skip $RUN (no megaCut scan_stats.csv)"; exit 1; }
+[ -s $RUN/plots/6_ReconNew_1/8_megaCutTube/scan_stats.csv ] || { echo "skip $RUN (no megaCut scan_stats.csv)"; exit 1; }
 mkdir -p $NPOL/$(dirname $RUN) && rsync -a --remove-source-files $RUN/ $NPOL/$RUN/ \
     && find $RUN -depth -type d -empty -delete && ln -s $NPOL/$RUN $BASE/build/root/$RUN \
     && echo "$(date +%H:%M) moved $RUN" || { echo "$(date +%H:%M) FAILED $RUN"; exit 1; }

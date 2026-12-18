@@ -7,8 +7,7 @@
 #PBS -l walltime=12:00:00
 #PBS -j oe
 
-#PBS -m bea
-#PBS -M tgibbons@anl.gov
+#PBS -m n
 
 # FullTmva.pbs is Full.pbs plus the BDT (run_tmva.sh, F9_PlotReconNew and F10_BDTCuts again with the scores, TmvaCrossVal). One run, start to finish: the sim (./sim <macro>), then the whole analysis chain of 6jobs/run_all.sh in the run folder.
 # Submit with -v MAC=<macro in build/>,RUN=<run folder in build/root> (ScanBlocks.sh with FULL=1 does it for every block count).

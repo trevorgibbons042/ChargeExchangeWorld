@@ -6,6 +6,7 @@
 #include "G4StepStatus.hh"
 
 #include <cmath>
+#include <cstdio>
 #include "G4ChargeExchange.hh"
 #include "G4HadronicProcess.hh"
 #include "G4ChargeExchangeNP.hh"
@@ -59,7 +60,30 @@ void MySteppingAction::UserSteppingAction(const G4Step *step){
         process = dynamic_cast<const G4HadronicProcess*>(definedProcess);
     }
 
-    if (process != nullptr && process->GetProcessName() == "neutronChargeExNP"){
+    const bool isCE = process != nullptr && process->GetProcessName() == "neutronChargeExNP";
+
+    //neutron history: every non-transport step of every neutron, kept until the neutron does the CE (then the tally goes into the CEHist* columns) or the event ends
+    if (pdg == 2112){
+        const G4int histEvt = G4RunManager::GetRunManager()->GetCurrentEvent()->GetEventID();
+        if (histEvt != fHistEvent){
+            fNeutronHistory.clear();
+            fHistEvent = histEvt;
+        }
+        if (!isCE && definedProcess != nullptr){
+            const G4String& procName = definedProcess->GetProcessName();
+            if (procName != "Transportation" && procName != "CoupledTransportation"){
+                NeutronHist& nh = fNeutronHistory[id];
+                const G4double def = step->GetPreStepPoint()->GetMomentumDirection().angle(post->GetMomentumDirection())/deg;
+                if (procName == "hadElastic") nh.nElastic++; else nh.nOther++;
+                if (def >= nh.maxDef){ //>= so an inelastic step (the neutron is killed, def 0) still sets the process when nothing else did
+                    nh.maxDef = def; nh.maxDefZ = post->GetPosition().z()/mm;
+                    nh.maxProc = procName == "hadElastic" ? 1 : procName == "neutronInelastic" ? 2 : procName == "nCapture" ? 3 : 9;
+                }
+            }
+        }
+    }
+
+    if (isCE){
         G4AnalysisManager *man = G4AnalysisManager::Instance();
         G4int evt = G4RunManager::GetRunManager()->GetCurrentEvent()->GetEventID();
 
@@ -102,6 +126,14 @@ void MySteppingAction::UserSteppingAction(const G4Step *step){
             man->FillNtupleDColumn(1, 16, ceNDir.x());
             man->FillNtupleDColumn(1, 17, ceNDir.y());
             man->FillNtupleDColumn(1, 18, ceNDir.z());
+            auto hist = fNeutronHistory.find(id);
+            const NeutronHist nh = hist != fNeutronHistory.end() ? hist->second : NeutronHist();
+            man->FillNtupleIColumn(1, 19, nh.nElastic);
+            man->FillNtupleIColumn(1, 20, nh.nOther);
+            man->FillNtupleDColumn(1, 21, nh.maxDef);
+            man->FillNtupleDColumn(1, 22, nh.maxDefZ);
+            man->FillNtupleIColumn(1, 23, nh.maxProc);
+            if (hist != fNeutronHistory.end()) fNeutronHistory.erase(hist);
             man->AddNtupleRow(1);
         }
     }

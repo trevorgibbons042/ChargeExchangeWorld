@@ -1,0 +1,14 @@
+#PBS -N mv_rr
+#PBS -q backfill
+#PBS -A eic
+#PBS -l select=1:ncpus=4
+#PBS -l walltime=06:00:00
+#PBS -j oe
+cd /lcrc/project/eic/tgibbons/G4ChargeExchange/build/root
+DEST=/lcrc/group/eic/data/NPol/0.00000_Trevor
+for t in 4 6 8 10 12 14 16; do
+  r=newPhysics_801_100m_0.5m_${t}trk_rr
+  echo start $r $(date)
+  rsync -a --remove-source-files $r $DEST/ && find $r -depth -type d -empty -delete
+  echo done $r rc=$? left=$(find $r -type f 2>/dev/null | wc -l) $(date)
+done

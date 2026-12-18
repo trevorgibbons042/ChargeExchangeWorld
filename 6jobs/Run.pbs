@@ -7,8 +7,7 @@
 #PBS -l walltime=12:00:00
 #PBS -j oe
 
-#PBS -m bea
-#PBS -M tgibbons@anl.gov
+#PBS -m n
 
 cd /lcrc/project/eic/tgibbons/G4ChargeExchange/build/
 

@@ -7,8 +7,7 @@
 #PBS -l walltime=12:00:00
 #PBS -j oe
 
-#PBS -m bea
-#PBS -M tgibbons@anl.gov
+#PBS -m n
 
 # The whole analysis chain of one run folder (6jobs/run_all.sh): CutPlots events, ReconAngleAll, CalcAPandT, CutPlots count, then plot.sh.
 # Submit with -v RUN=<folder in build/root>. SCRIPT=run_norecon.sh (-v RUN=<run>,SCRIPT=run_norecon.sh) skips ReconAngleAll and reuses the cuts/cut_angles_all.root of an earlier run_all.sh.

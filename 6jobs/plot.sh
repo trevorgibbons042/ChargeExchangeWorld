@@ -23,7 +23,7 @@ if [ "${ACLIC-+O}" != "" ] && [ -z "${PLOT_COMPILED:-}" ]; then # PLOT_COMPILED:
     echo ">>> compile step took $((SECONDS - total)) s"
 fi
 
-# The error budget first, with all the cores: F8_TrackerFits.cpp gives plots/8_trackerfits/track_purity.csv (Dtrack), PErrorBudget.cpp plots/11_errorBudget (P_table.md, P_result.csv that F9_PlotReconNew.cpp prints on the total recon fit of 6_megaCut). PErrorBudget skips itself when cuts/cut_angles_all.root is missing.
+# The error budget first, with all the cores: F8_TrackerFits.cpp gives plots/8_trackerfits/track_purity.csv (Dtrack), PErrorBudget.cpp plots/11_errorBudget (P_table.md, P_result.csv that F9_PlotReconNew.cpp prints on the total recon fit of 8_megaCutTube). PErrorBudget skips itself when cuts/cut_angles_all.root is missing.
 run 'F8_TrackerFits.cpp'
 run 'PErrorBudget.cpp'
 
@@ -48,9 +48,10 @@ run 'F7_SecondaryCE.cpp' & # CE of the beam neutron vs the secondary neutrons by
 fi
 # F9 lane threads: F9_THREADS overrides. The default is a quarter of the cores because F9 can die out of memory on a 100 GB cut_angles_all.root; run a test on a finished folder before raising it.
 # F9 alone (no ALL_PLOTS, no other lane) gets all the cores: the quarter only keeps 4 lanes from sharing the node. The OOM above dates from the AddFriend days (gone, CLAUDE.md); plot.sh below still stops loudly when scan_stats.csv is missing.
-if [ -n "${ALL_PLOTS:-}" ]; then F9_THREADS=${F9_THREADS:-$ANA_NTHREADS}; else F9_THREADS=${F9_THREADS:-$NCPU}; fi
+if [ -n "${ALL_PLOTS:-}" ]; then F9_THREADS=${F9_THREADS:-$ANA_NTHREADS}; else F9_THREADS=${F9_THREADS:-$(( NCPU < 32 ? NCPU : 32 ))}; fi # capped at 32: with 128 threads F9 was killed for memory on the 0.7 m 50 GeV 5 to 7 block runs (200 of 250 GB used)
 ANA_NTHREADS=$F9_THREADS run 'F9_PlotReconNew.cpp' & # the event recon (ReconAngleAll.cpp, cuts/cut_angles_all.root), plots/6_ReconNew_1; skips itself when that file is missing. With cuts/tmva_scores.root (run_tmva.sh) it also writes the BDT cut folders of plots/10_BDTcuts
 wait
+ANA_NTHREADS=$F9_THREADS run 'DumpPhiMiss.cpp' || echo "!!! DumpPhiMiss.cpp failed (phi_miss_tracks.csv); no plot of the run reads it" # one row per CE recon track of 8_megaCutTube with its angle miss, the input of the angle miss plots of a scan; needs only cut_angles_all.root and cut_CE.root
 [ -n "${USE_BDT:-}" ] && run 'F10_BDTCuts.cpp' # off by default, USE_BDT=1 after run_tmva.sh turns it on. plots/10_BDTcuts: P and efficiencies vs the BDT cut (the csv files F9 just wrote) and the TMVA plots of resultTMVAtraining_SigBkg.root; each part skips itself when its input is missing
 
 # Folder and csv layout of plots/, see tidy_plots.py. Done last: the macros read and append to their csv files while they run.
@@ -61,7 +62,7 @@ cp settings.csv plots/ # the sim settings of this run beside its plots
 # F9_PlotReconNew.cpp can die with no message (a 100 GB+ cut_angles_all.root, out of memory) and leave plots/6_ReconNew_1 without scan_stats.csv: say so loudly and exit 1, so the job and the run folder do not look finished
 missing=0
 [ -f plots/settings.csv ] || { echo "!!! MISSING plots/settings.csv"; missing=1; }
-for d in 1_noCuts 2_KECUT80 3_nPlanesUsedEven 4_Theta0_1 5_avgTrackerHitsPerPlane1 6_megaCut; do
+for d in 1_noCuts 2_KECUT80 3_nPlanesUsedEven 4_Theta0_1 5_avgTrackerHitsPerPlane1 8_megaCutTube; do
     [ -f plots/6_ReconNew_1/$d/scan_stats.csv ] || { echo "!!! MISSING plots/6_ReconNew_1/$d/scan_stats.csv (F9_PlotReconNew.cpp did not finish)"; missing=1; }
 done
 echo ">>> all plots took $((SECONDS - total)) s"

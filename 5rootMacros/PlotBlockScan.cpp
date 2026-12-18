@@ -19,9 +19,9 @@
 #include <vector>
 
 // Block scan comparison, one pdf per quantity with the number of blocks on x. Run it on the Mac, outside a run folder:
-//   root -l -b -q 'PlotBlockScan.cpp("build/root/<name>_<total>m/25GeV", "6_megaCut")'   (the default scanDir "25GeV" is for running inside build/root/<name>_<total>m; 6jobs/ScanBlocks.sh makes build/root/<name>_<total>m/<E>GeV/<n>block, one run folder per block count)
+//   root -l -b -q 'PlotBlockScan.cpp("build/root/<name>_<total>m/25GeV", "8_megaCutTube")'   (the default scanDir "25GeV" is for running inside build/root/<name>_<total>m; 6jobs/ScanBlocks.sh makes build/root/<name>_<total>m/<E>GeV/<n>block, one run folder per block count)
 // The scan folder (one <E>GeV folder) holds <n>block/6_ReconNew_1/<folder>/scan_stats.csv (the file F9_PlotReconNew.cpp writes in every folder of plots/6_ReconNew_1), or a copy of it as <n>block/<folder>/scan_stats.csv, n = 1 to 40.
-// <folder> is one of 1_noCuts, 2_KECUT80, 3_nPlanesUsedEven, 4_Theta0_1, 5_avgTrackerHitsPerPlane1, 6_megaCut (the default); the cuts of it are in every title.
+// <folder> is one of 1_noCuts, 2_KECUT80, 3_nPlanesUsedEven, 4_Theta0_1, 5_avgTrackerHitsPerPlane1, 8_megaCutTube (the default); the cuts of it are in every title.
 // Every number is of the event recon (cuts/cut_angles_all.root). Signal = events with a CE hit (CE + CE mix), background = non-CE events. S, B are the counts that pass the cuts of the folder, S_all, B_all the counts with no cut.
 // The polarization has one pdf per recon sample (CE + CE mix, all recon particles). Points only, error bars only on the curves that have an error.
 // Output: <scan folder>/block_scan_plots/<folder>/<n>_<name>.pdf. The pdfs already in that folder are removed first, the numbers can shift.
@@ -104,7 +104,7 @@ void Draw(const std::string& dir, int number, const char* name, const char* titl
 }
 }
 
-void PlotBlockScan(const char* scanDir = "25GeV", const char* folder = "6_megaCut"){
+void PlotBlockScan(const char* scanDir = "25GeV", const char* folder = "8_megaCutTube"){
     const std::string base = scanDir, fold = folder;
     std::vector<ScanRow> rows;
     for (int n = 1; n <= 40; n++){

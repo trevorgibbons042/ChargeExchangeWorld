@@ -71,6 +71,21 @@ static std::vector<HitTrack> TubeTracks(int ev, int a){
 }
 // true when the event has at least one non-CE track with 2+ hits and none of them touches the CE track. A non-CE track touches when its first hit (lowest z) lies within touchMm in x and y of a CE hit in the same plane:
 // the other tracks are mostly secondaries born at the CE proton's hits, and their lines then fan out from the CE dots.
+// the same tracks with the x and y of every hit (block positions) at once, sorted by z, for the x vs y view. The order of the tracks (by track ID) and the CE flag are those of TubeTracks, so the colours match the z panels
+struct HitTrackXY {bool ce; std::vector<std::array<double, 3>> pts;}; // z, x, y
+static std::vector<HitTrackXY> TubeTracksXY(int ev){
+    std::vector<HitTrackXY> out;
+    const auto it = HitCache().find(ev); if (it == HitCache().end()) return out;
+    const auto ce = CeSet().find(ev);
+    std::map<int, HitTrackXY> byId;
+    for (size_t j = 0; j < it->second[2].size(); j++){
+        HitTrackXY& tr = byId[(int)it->second[7][j]];
+        if (ce != CeSet().end() && ce->second.count((int)it->second[6][j])) tr.ce = true;
+        tr.pts.push_back({it->second[2][j], it->second[0][j], it->second[1][j]});
+    }
+    for (auto& kv : byId){std::sort(kv.second.pts.begin(), kv.second.pts.end()); out.push_back(kv.second);}
+    return out;
+}
 static bool TubeOtherNotTouching(int ev, double touchMm){
     const auto it = HitCache().find(ev); if (it == HitCache().end()) return false;
     const auto ce = CeSet().find(ev);
@@ -129,8 +144,9 @@ void PlotTubeDebug(int event = -1, int nTracks = 2, int minHits = 5, bool plain 
     pi.Add("output0_t*.root");
 
     int fromCE, evCl, evn, blk, nh; // evCl: evClass of the track, 0 = every hit of the fit is a CE proton (CE only), 1 = CE and other particles (CE mix), 2 = no CE hit
-    double z0, z1, x0, y0, x1, y1, rad, xv, yv, zv, x0D, bxD, y0D, byD, thLo, thHi, phMid, phHalf;
+    double thB, phB, z0, z1, x0, y0, x1, y1, rad, xv, yv, zv, x0D, bxD, y0D, byD, thLo, thHi, phMid, phHalf;
     t->SetBranchAddress("isFromCE", &fromCE); t->SetBranchAddress("evClass", &evCl); t->SetBranchAddress("fEvent", &evn);
+    t->SetBranchAddress("thetaRelND", &thB); t->SetBranchAddress("phiRelND", &phB); // the block fit angle (rad)
     t->SetBranchAddress("tubeBlock", &blk); t->SetBranchAddress("nHits", &nh);
     t->SetBranchAddress("tubeZ0", &z0); t->SetBranchAddress("tubeZ1", &z1); t->SetBranchAddress("tubeX0", &x0); t->SetBranchAddress("tubeY0", &y0);
     t->SetBranchAddress("tubeX1", &x1); t->SetBranchAddress("tubeY1", &y1); t->SetBranchAddress("tubeRadius", &rad);
@@ -149,6 +165,16 @@ void PlotTubeDebug(int event = -1, int nTracks = 2, int minHits = 5, bool plain 
             for (Long64_t i = 0; i < ce->GetEntries(); i++){ce->GetEntry(i); nDir[e] = {dx, dy, dz}; ceZ[e] = cz;}
         }
         fc->Close();
+    }
+
+    // the physics list angle of the CE neutron (degrees, neutron frame, the same columns as PickTubeEvents.cpp): fEvent -> theta, phi
+    std::map<int, std::array<double, 7>> phys; // theta, phi (neutron frame, deg), then the CE vertex x, y, z (mm) and the lab theta, phi (rad) of the CE proton, for the line of its real direction
+    {
+        TFile fp("cuts/cut_CE.root");
+        if (TTree* ce = (TTree*)fp.Get("ChargeExchange_values")){
+            const auto v = Columns(ce, {"fEvent", "CEThetaNeu(LastTheta, LastPhiLab, CENDirX, CENDirY, CENDirZ) * 180 / TMath::Pi()", "CEPhiNeu(LastTheta, LastPhiLab, CENDirX, CENDirY, CENDirZ) * 180 / TMath::Pi()", "fX", "fY", "fZ", "LastTheta", "LastPhiLab"});
+            for (size_t i = 0; i < v[0].size(); i++) phys[(int)v[0][i]] = {v[1][i], v[2][i], v[3][i], v[4][i], v[5][i], v[6][i], v[7][i]};
+        }
     }
 
     // the events to draw: the one asked for, or examples, each with its own tube block
@@ -210,24 +236,27 @@ void PlotTubeDebug(int event = -1, int nTracks = 2, int minHits = 5, bool plain 
 
     gStyle->SetOptStat(0);
     gStyle->SetLineScalePS(1.0); // pdf line widths, default 3: width 1 lines come out hairline thin
-    const double legFrac = plain ? 0.0 : 175.0 / (770.0 * nEx); // a page of width to height 1.3 for box 3 of the poster: the y(z) panel on top, the legend under it
-    TCanvas c("c", "", 1000, (int)((plain ? 595.0 : 770.0) * nEx));
-    auto main = new TPad("m", "", 0, plain ? 0.0 : legFrac - 25.0 / (770.0 * nEx), 1, 1); // reaches 25 px into the transparent legend strip, so the z title sits right above the legend heading
-    main->SetFillStyle(0); main->Draw(); main->SetFillStyle(0); main->Divide(1, nEx);
+    constexpr double kPanelPx = 560.0, kLegendPx = 175.0; // four panels per event, x(z), y(z), x vs y and its zoom, the legend strip under all of them
+    const int nPan = 4 * nEx;
+    const double canvH = kPanelPx * nPan + (plain ? 0.0 : kLegendPx);
+    const double legFrac = plain ? 0.0 : kLegendPx / canvH;
+    TCanvas c("c", "", 1000, (int)canvH);
+    auto main = new TPad("m", "", 0, plain ? 0.0 : legFrac - 25.0 / canvH, 1, 1); // reaches 25 px into the transparent legend strip, so the z title sits right above the legend heading
+    main->SetFillStyle(0); main->Draw(); main->SetFillStyle(0); main->Divide(1, nPan);
     TPad* tp = plain ? nullptr : new TPad("tp", "", 0, 0, 1, legFrac); if (tp){tp->Draw(); tp->SetFillStyle(0);} // the legend strip on the right
 
     for (int k = 0; k < nEx; k++){
         t->GetEntry(picks[k]);
-        for (int zoom = 0; zoom < 1; zoom++) for (int a = 1; a < 2; a++){ // the full view only, y(z)
-            main->cd(k + 1);
-            gPad->SetLeftMargin(0.115); gPad->SetBottomMargin(0.15); gPad->SetTopMargin(0.10); gPad->SetRightMargin(0.02);
+        for (int zoom = 0; zoom < 1; zoom++) for (int a = 0; a < 2; a++){ // the full view only, x(z) then y(z)
+            main->cd(4 * k + a + 1);
+            gPad->SetLeftMargin(0.115); gPad->SetBottomMargin(0.15); gPad->SetTopMargin(a == 0 ? 0.32 : 0.10); // the x panel carries the angles of the event above its title gPad->SetRightMargin(0.02);
             std::vector<double> u, z, ut, zt; TubeHits(evn, a, u, z, ut, zt);
             const char* nm = a ? "y" : "x";
             const double u0 = a ? y0 : x0, u1 = a ? y1 : x1, uv = a ? yv : xv, ui = a ? y0D : x0D, bi = a ? byD : bxD;
             const double zlo = zoom ? z0 - 20 : zStart,zhi = zoom ? z1 + 40 : zEnd;
             double lo, hi;
             if (zoom){lo = zoomMid[k][a] - zoomSpan[a] / 2; hi = zoomMid[k][a] + zoomSpan[a] / 2;}
-            else {lo = -fullMax[a]; hi = fullMax[a];}
+            else {lo = -200.0; hi = 200.0;} // the full view always spans -200 to 200 mm in x and y, so the events compare (a hit further out is clipped)
             auto fr = new TH1F("", "", 10, zlo, zhi); fr->SetMinimum(lo); fr->SetMaximum(hi);
             fr->SetTitle(Form(";z (m);%s (mm)", nm));
             for (auto ax : {fr->GetXaxis(), fr->GetYaxis()}){ax->SetTitleSize(0.065); ax->SetLabelSize(0.06);}
@@ -258,9 +287,19 @@ void PlotTubeDebug(int event = -1, int nTracks = 2, int minHits = 5, bool plain 
                 auto fl = new TGraph(2); fl->SetPoint(0, z0, ui + bi * z0); fl->SetPoint(1, zLast, ui + bi * zLast);
                 fl->SetLineColor(outline ? (int)kBlack : kCeBlue); fl->SetLineWidth(outline ? 5 : 3); fl->SetLineStyle(3); fl->Draw("l same");
             }
+            // the real direction of the CE proton: the physics list lab angles from the true CE vertex, drawn straight to the back (no scattering in the blocks after the CE)
+            if (!plain){
+                const auto pp = phys.find(evn);
+                if (pp != phys.end()){
+                    const auto& q = pp->second;
+                    const double sl = std::tan(q[5]) * (a == 0 ? std::cos(q[6]) : std::sin(q[6])), uv0 = a == 0 ? q[2] : q[3];
+                    auto rl = new TGraph(2); rl->SetPoint(0, q[4], uv0); rl->SetPoint(1, zhi, uv0 + sl * (zhi - q[4]));
+                    rl->SetLineColor(kRed + 1); rl->SetLineWidth(3); rl->Draw("l same");
+                }
+            }
             // every track as a thin line through its own hits, from its first to its last hit (CE protons orange, the others gray)
             // one colour per track (the same track keeps its colour in x(z) and y(z): both walk the tracks in the same order), the CE proton stays orange
-            static const int kTrackColors[] = {TColor::GetColor("#E69F00"), TColor::GetColor("#56B4E9"), TColor::GetColor("#009E73"), TColor::GetColor("#D55E00"), TColor::GetColor("#CC79A7"), TColor::GetColor("#F0E442")}; // Okabe-Ito without blue (colour blind friendly)
+            static const int kTrackColors[] = {TColor::GetColor("#E69F00"), TColor::GetColor("#7B3294"), TColor::GetColor("#009E73"), TColor::GetColor("#D55E00"), TColor::GetColor("#CC79A7"), TColor::GetColor("#F0E442")}; // Okabe-Ito without blue (colour blind friendly), the sky blue replaced by purple so no other track looks like the blue CE track
             int ti = 0;
             for (const HitTrack& tr : TubeTracks(evn, a)){
                 const bool hl = tr.ce && !plain; // the CE highlight
@@ -278,9 +317,86 @@ void PlotTubeDebug(int event = -1, int nTracks = 2, int minHits = 5, bool plain 
                 auto dot = new TGraph((int)uc.size(), zc.data(), uc.data()); dot->SetMarkerStyle(20); dot->SetMarkerColor(kCeBlue); dot->SetMarkerSize(zoom ? 2.5 : 2.0); dot->Draw("p same");
             }
             TLatex tt; tt.SetNDC(); tt.SetTextAlign(22); tt.SetTextSize(0.06);
-            tt.DrawLatex(0.55, 0.955, Form("%s Position vs z", a == 0 ? "Horizontal (x)" : "Vertical (y)"));
+            tt.DrawLatex(0.55, a == 0 ? 0.74 : 0.955, Form("%s Position vs z", a == 0 ? "Horizontal (x)" : "Vertical (y)"));
+            if (a == 0){ // the physics list angle and the block fit angle of the CE track (degrees, relative to the neutron direction), and the miss between them
+                const auto ph = phys.find(evn);
+                const double thBl = thB * rad2d, phBl = phB * rad2d;
+                TLatex at; at.SetNDC(); at.SetTextAlign(22); at.SetTextSize(0.05);
+                at.DrawLatex(0.55, 0.975, Form("Event %d", evn));
+                if (ph != phys.end()){
+                    double dph = std::fmod(phBl - ph->second[1], 360.0); if (dph > 180) dph -= 360; if (dph < -180) dph += 360;
+                    at.DrawLatex(0.55, 0.925, Form("Physics list  #theta = %.4f#circ, #phi = %.2f#circ", ph->second[0], ph->second[1]));
+                    at.DrawLatex(0.55, 0.875, Form("Block fit  #theta = %.4f#circ, #phi = %.2f#circ", thBl, phBl));
+                    at.DrawLatex(0.55, 0.825, Form("Miss  #Delta#theta = %.4f#circ, #Delta#phi = %.2f#circ", thBl - ph->second[0], dph));
+                } else at.DrawLatex(0.55, 0.925, Form("Block fit  #theta = %.4f#circ, #phi = %.2f#circ (no physics list angle)", thBl, phBl));
+            }
         }
 
+        // the x vs y views of the event: every hit of every track at once, the transverse picture. First the full view (x runs twice as wide as y so the scale is the same on both axes in the pad), then a zoom on the CE track
+        // with the block fit line and the physics list line, both drawn to the back of the stack, and their distance there
+        for (int zm = 0; zm < 2; zm++){
+            main->cd(4 * k + 3 + zm);
+            gPad->SetLeftMargin(0.115); gPad->SetBottomMargin(0.15); gPad->SetTopMargin(0.10); gPad->SetRightMargin(0.02);
+            const auto pp = phys.find(evn);
+            const bool hasPhys = !plain && pp != phys.end();
+            double psx = 0, psy = 0, pvx = 0, pvy = 0, pvz = 0; // the physics list line: slopes, and the true CE vertex
+            if (hasPhys){const auto& q = pp->second; psx = std::tan(q[5]) * std::cos(q[6]); psy = std::tan(q[5]) * std::sin(q[6]); pvx = q[2]; pvy = q[3]; pvz = q[4];}
+            double zLast = z1;
+            for (const HitTrack& tr : TubeTracks(evn, 0)) if (tr.ce && !tr.pts.empty()) zLast = std::max(zLast, tr.pts.back()[0]);
+            const double zEndFit = zm ? zEnd : zLast; // the zoom compares the two lines at the back of the stack
+            double xlo = -410, xhi = 410, ylo = -200, yhi = 200;
+            if (zm){ // the range of the CE hits, the ends of the two lines and the vertex, the same scale on both axes (the pad is about 2.05 times as wide as high inside the axes)
+                std::vector<std::array<double, 2>> kp;
+                for (const HitTrackXY& tr : TubeTracksXY(evn)) if (tr.ce) for (const auto& pt : tr.pts) kp.push_back({pt[1], pt[2]});
+                kp.push_back({x0D + bxD * z0, y0D + byD * z0}); kp.push_back({x0D + bxD * zEnd, y0D + byD * zEnd}); kp.push_back({0.5 * (x0 + x1), 0.5 * (y0 + y1)});
+                if (hasPhys){kp.push_back({pvx, pvy}); kp.push_back({pvx + psx * (zEnd - pvz), pvy + psy * (zEnd - pvz)});}
+                double mnx = 1e9, mxx = -1e9, mny = 1e9, mxy = -1e9;
+                for (const auto& v : kp){mnx = std::min(mnx, v[0]); mxx = std::max(mxx, v[0]); mny = std::min(mny, v[1]); mxy = std::max(mxy, v[1]);}
+                const double h = 0.6 * std::max(mxy - mny, (mxx - mnx) / 2.05) + 0.05, cx = 0.5 * (mnx + mxx), cy = 0.5 * (mny + mxy);
+                xlo = cx - 2.05 * h; xhi = cx + 2.05 * h; ylo = cy - h; yhi = cy + h;
+            }
+            auto fr = new TH1F("", "", 10, xlo, xhi); fr->SetMinimum(ylo); fr->SetMaximum(yhi);
+            fr->SetTitle(";x (mm);y (mm)");
+            for (auto ax : {fr->GetXaxis(), fr->GetYaxis()}){ax->SetTitleSize(0.065); ax->SetLabelSize(0.06);}
+            fr->GetYaxis()->SetTitleOffset(1.0); fr->GetYaxis()->SetNdivisions(504); fr->GetYaxis()->CenterTitle(); fr->GetXaxis()->SetNdivisions(505); fr->Draw("axis");
+            if (hasPhys){ // the real direction of the CE proton, from the true CE vertex to the back of the stack
+                auto rl = new TGraph(2); rl->SetPoint(0, pvx, pvy); rl->SetPoint(1, pvx + psx * (zEnd - pvz), pvy + psy * (zEnd - pvz));
+                rl->SetLineColor(kRed + 1); rl->SetLineWidth(3); rl->Draw("l same");
+            }
+            for (int outline = plain ? -1 : 1; outline >= 0; outline--){ // the block fit, from the front face of the CE block to the last CE hit (the back of the stack in the zoom), blue on a black outline, dotted
+                auto fl = new TGraph(2); fl->SetPoint(0, x0D + bxD * z0, y0D + byD * z0); fl->SetPoint(1, x0D + bxD * zEndFit, y0D + byD * zEndFit);
+                fl->SetLineColor(outline ? (int)kBlack : kCeBlue); fl->SetLineWidth(outline ? 5 : 3); fl->SetLineStyle(3); fl->Draw("l same");
+            }
+            if (zm){ // red ring: the true CE vertex (x, y), blue ring: the tube position, the centre of the tube of the track at its block
+                if (hasPhys){auto e = new TMarker(pvx, pvy, 24); e->SetMarkerColor(kRed + 1); e->SetMarkerSize(2.2); e->Draw();}
+                auto e = new TMarker(0.5 * (x0 + x1), 0.5 * (y0 + y1), 24); e->SetMarkerColor(kCeBlue); e->SetMarkerSize(2.2); e->Draw();
+            }
+            static const int kTrackColors[] = {TColor::GetColor("#E69F00"), TColor::GetColor("#7B3294"), TColor::GetColor("#009E73"), TColor::GetColor("#D55E00"), TColor::GetColor("#CC79A7"), TColor::GetColor("#F0E442")}; // the same colours, in the same order, as the z panels
+            int ti = 0;
+            for (const HitTrackXY& tr : TubeTracksXY(evn)){
+                const bool hl = tr.ce && !plain;
+                const int colour = hl ? kCeBlue : (tr.pts.size() >= 2 ? kTrackColors[ti++ % 6] : (int)kBlack);
+                auto tl = new TGraph((int)tr.pts.size());
+                for (size_t j = 0; j < tr.pts.size(); j++) tl->SetPoint((int)j, tr.pts[j][1], tr.pts[j][2]);
+                tl->SetLineColor(colour); tl->SetLineWidth(3); tl->SetMarkerStyle(20); tl->SetMarkerColor(colour); tl->SetMarkerSize(zm ? 2.0 : 1.6);
+                tl->Draw(!hl && tr.pts.size() >= 2 ? "pl same" : "p same");
+            }
+            if (zm){ // the z of every CE hit in m, alternately above and below the dot so neighbours do not overprint
+                TLatex lb; lb.SetTextSize(0.035); lb.SetTextColor(kCeBlue); lb.SetTextAlign(21);
+                for (const HitTrackXY& tr : TubeTracksXY(evn)) if (tr.ce) for (size_t j = 0; j < tr.pts.size(); j++){
+                    lb.SetTextAlign(j % 2 == 0 ? 21 : 23);
+                    lb.DrawLatex(tr.pts[j][1], tr.pts[j][2] + (j % 2 == 0 ? 1 : -1) * 0.03 * (yhi - ylo), Form("z=%.2f", tr.pts[j][0] / 1000.0));
+                }
+            }
+            TLatex tt; tt.SetNDC(); tt.SetTextAlign(22); tt.SetTextSize(0.06);
+            tt.DrawLatex(0.55, 0.955, zm ? "Zoom: block fit and physics list lines at the back of the stack" : "Transverse view, x vs y (all z)");
+            if (zm && hasPhys){ // the distance of the two lines at the back of the stack (the ring markers)
+                const double dxm = (pvx + psx * (zEnd - pvz)) - (x0D + bxD * zEnd), dym = (pvy + psy * (zEnd - pvz)) - (y0D + byD * zEnd);
+                TLatex dt; dt.SetNDC(); dt.SetTextAlign(12); dt.SetTextSize(0.04);
+                dt.DrawLatex(0.13, 0.20, Form("z = %.2f m, physics - block fit: dx = %.2f, dy = %.2f, %.2f mm apart", zEnd / 1000.0, dxm, dym, std::hypot(dxm, dym)));
+                dt.DrawLatex(0.13, 0.14, "red ring: true CE vertex, blue ring: tube position (centre of the tube at its block)");
+            }
+        }
         // the legend, under the panels, fills the strip at the bottom (drawn once): what every line, point and shade of the panels is
         if (!plain){
         tp->cd();
@@ -297,6 +413,8 @@ void PlotTubeDebug(int event = -1, int nTracks = 2, int minHits = 5, bool plain 
         lg->AddEntry(kHit, "Recorded charged particle position", "p");
         lg->AddEntry(kCone, "Incoming neutron cone", "f");
         lg->AddEntry(kTrk, "Particle paths", "l");
+        auto kReal = new TGraph(); kReal->SetLineColor(kRed + 1); kReal->SetLineWidth(3);
+        lg->AddEntry(kReal, "Physics list proton direction", "l");
         if (k == 0) lg->Draw();
         }
     }

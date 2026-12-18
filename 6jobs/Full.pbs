@@ -7,8 +7,7 @@
 #PBS -l walltime=12:00:00
 #PBS -j oe
 
-#PBS -m bea
-#PBS -M tgibbons@anl.gov
+#PBS -m n
 
 # One run, start to finish: the sim (./sim <macro>), then the whole analysis chain of 6jobs/run_all.sh in the run folder.
 # Submit with -v MAC=<macro in build/>,RUN=<run folder in build/root> (ScanBlocks.sh with FULL=1 does it for every block count).
@@ -43,6 +42,7 @@ rsync -a $BASE/6jobs/run_all.sh $BASE/6jobs/run_norecon.sh $BASE/6jobs/plot.sh $
 
 export NCPUS=128 # the script and plot.sh split these between their steps and lanes (NThreads(), FitCore.h)
 export ACLIC=${ACLIC-+O} # compiled with ACLiC (see Plot.pbs)
+export ANA_MISALIGN_NSEED=${ANA_MISALIGN_NSEED-1} ANA_MISALIGN_MM=${ANA_MISALIGN_MM-1.0} # tracker misalignment on: ReconAngleAll refits every track with random plane offsets in its one pass (Misalign.h; the defaults of misalign.sh), PErrorBudget reads it. -v ANA_MISALIGN_NSEED=0 turns it off
 
 zsh run_all.sh
 status=$?

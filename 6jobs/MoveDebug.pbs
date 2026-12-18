@@ -1,0 +1,24 @@
+#!/bin/bash -l
+#PBS -q backfill
+#PBS -A eic
+#PBS -N MoveDebug
+#PBS -l select=1:ncpus=4
+#PBS -l walltime=12:00:00
+#PBS -j oe
+#PBS -m n
+
+# Moves the debug and error budget run folders of build/root to /lcrc/group/eic/data/NPol/0.00000_Trevor/debug, raw sim output included.
+# Order per folder: rsync, check the file count, then remove the source. A folder that is already at the destination is skipped.
+# Submit: qsub MoveDebug.pbs
+SRC=/lcrc/project/eic/tgibbons/G4ChargeExchange/build/root
+DST=/lcrc/group/eic/data/NPol/0.00000_Trevor/debug
+mkdir -p $DST || exit 1
+for r in newPhysics_801_100m_0.4m_tubedbg newPhysics_801_100m_0.4m_nomsc errBudget_P0_100m errBudget_P07_100m errBudget_P1_100m errBudget_P07_eff95_100m; do
+    s=$SRC/$r; d=$DST/$r
+    [ -d "$s" ] || { echo "no $s"; continue; }
+    [ -e "$d" ] && { echo "$d exists, skipped"; continue; }
+    echo "== $r: $(du -sh $s | cut -f1)"
+    rsync -a $s/ $d/ || { echo "rsync failed for $r, source kept"; continue; }
+    ns=$(find $s -type f | wc -l); nd=$(find $d -type f | wc -l)
+    if [ "$ns" = "$nd" ]; then rm -rf $s; echo "moved $r ($nd files)"; else echo "count differs ($ns vs $nd), source kept"; fi
+done

@@ -1,0 +1,13 @@
+#!/bin/bash -l
+#PBS -q backfill
+#PBS -A eic
+#PBS -N smearSplit2
+#PBS -l select=1:ncpus=128
+#PBS -l walltime=04:00:00
+#PBS -j oe
+# one-off: splits the recon theta smear of A_eff into pixel grid (block fit vs true position fit) and scattering (true position fit vs true CE theta), 4block 0.5 m 12 trk
+cd /lcrc/group/eic/data/NPol/0.00000_Trevor/newPhysics_801_100m_0.5m/25GeV/4block || exit 1
+module load root
+export LD_LIBRARY_PATH=/lcrc/project/eic/tgibbons/xxhash-install/lib:/lcrc/project/eic/tgibbons/gif-lib:$LD_LIBRARY_PATH
+export NCPUS=128
+root -l -b -q 'F9_smearSplit2.cpp+O' 2>&1 | grep -aE "SMEARSPLIT|rror|took"

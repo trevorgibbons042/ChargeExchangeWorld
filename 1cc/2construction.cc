@@ -24,7 +24,7 @@ MyDetectorConstruction::MyDetectorConstruction()
     fMessenger->DeclareProperty("zdcFrontZ", zdcFrontZ, "Distance from the gun (z = 0) to the front face of the ZDC (Meters)");
     fMessenger->DeclareProperty("blockRegion", blockRegion, "Length in front of the ZDC face that holds the blocks and trackers (Meters), the rest is empty drift");
 
-    fMessenger->DeclareProperty("trackerEfficiency", gTrackerEfficiency, "Chance a tracker plane measures a charged particle entering it (1 = always, the default)");
+    fMessenger->DeclareProperty("trackerEfficiency", gTrackerEfficiency, "Chance a tracker plane measures a charged particle entering it (1 = always, the default is 0.95)");
     fMessenger->DeclareProperty("randPosDetector", randPosDetector, "Is detector in random position?");
     fMessenger->DeclareProperty("randPosScaling", randPosScaling, "randPos Scaling Factor");
 

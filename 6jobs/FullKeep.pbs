@@ -7,8 +7,7 @@
 #PBS -l walltime=12:00:00
 #PBS -j oe
 
-#PBS -m bea
-#PBS -M tgibbons@anl.gov
+#PBS -m n
 
 # One run, start to finish: the sim (./sim <macro>), then the whole analysis chain of 6jobs/run_all.sh in the run folder.
 # Submit with -v MAC=<macro in build/>,RUN=<run folder in build/root> (ScanBlocks.sh with FULL=1 does it for every block count).

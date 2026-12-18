@@ -68,6 +68,12 @@ MyRunAction::MyRunAction()
     man->CreateNtupleDColumn("CENDirX"); // direction of the CE neutron going into the CE (pre-step momentum direction, world frame)
     man->CreateNtupleDColumn("CENDirY");
     man->CreateNtupleDColumn("CENDirZ");
+    //earlier non-transport steps of the CE neutron (9stepping.cc): hadElastic count, count of all other steps, the largest single step deflection (deg), its z (mm) and its process (1 hadElastic, 2 neutronInelastic, 3 nCapture, 9 other, 0 no earlier step)
+    man->CreateNtupleIColumn("CEHistNElastic");
+    man->CreateNtupleIColumn("CEHistNOther");
+    man->CreateNtupleDColumn("CEHistMaxDef");
+    man->CreateNtupleDColumn("CEHistMaxDefZ");
+    man->CreateNtupleIColumn("CEHistMaxProc");
     man->FinishNtuple(1);
 
     //8event.cc: one row per event with the particles that reached the ZDC (every particle, no reconstruction needed)
@@ -157,7 +163,7 @@ void MyRunAction::EndOfRunAction(const G4Run* run)
         const std::map<std::string, double> defaults = {
             {"APScale", 1}, {"NPCrossSectionFactor", 1}, {"PPValue", 0}, {"PPSigma", 0}, {"AnglePrecess", 0}, {"PrecessDeg", 0}, {"SolenoidDeg", 0}, {"IPAxisX", 0}, {"IPAxisY", 1}, {"IPAxisZ", 0}, {"resStochastic", 0.30}, {"resConstant", 0},
             {"nBlocks", 4}, {"nBlocksTracking", 2}, {"nCols_blocks", 11}, {"nRows_blocks", 11}, {"nCols_detector", 11}, {"nRows_detector", 11},
-            {"dz", 0.025}, {"CarbonThickness", 0.2}, {"randPosDetector", -1}, {"randPosScaling", 1}, {"trackerEfficiency", 1}, {"frontTrackers", 0}, {"NoPhysics", 0}};
+            {"dz", 0.025}, {"CarbonThickness", 0.2}, {"randPosDetector", -1}, {"randPosScaling", 1}, {"trackerEfficiency", 0.95}, {"frontTrackers", 0}, {"NoPhysics", 0}};
 
         std::string names, row;
         for (const auto& [name, value] : values){

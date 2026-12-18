@@ -1,6 +1,6 @@
 #pragma once
 // The two phi fits that use the phi error of every track, as pages of pdfs: Chi2CellPages (chi2 fit in phi x theta cells with the horizontal bar of every theta slice, the pages of chi2_2d.pdf) and
-// AvgCosPages (unbinned fit with the cosine averaged over the phi error of every track, the pages of avgcos_fit.pdf). PErrorBudget.cpp (total recon of 6_megaCut, plots/11_errorBudget) and
+// AvgCosPages (unbinned fit with the cosine averaged over the phi error of every track, the pages of avgcos_fit.pdf). PErrorBudget.cpp (total recon of 8_megaCutTube, plots/11_errorBudget) and
 // F9_PlotReconNew.cpp (the CE and the total recon sample of every folder, plots/.../2_phi_cosfit) call them on their own track lists, so there is one implementation.
 // No globals with a runtime initializer in this header (the LCRC ACLiC rule of CLAUDE.md).
 #include "FitCore.h"

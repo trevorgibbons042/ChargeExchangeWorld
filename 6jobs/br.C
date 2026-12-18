@@ -1,0 +1,1 @@
+void br(){ TFile* f=TFile::Open("cuts/cut_angles_all.root"); TTree* t=(TTree*)f->Get("AnglesRaw"); printf("N %lld\n", t->GetEntries()); for(auto* b:*t->GetListOfBranches()) printf("%s ", b->GetName()); printf("\n"); }

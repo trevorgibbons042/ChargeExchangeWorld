@@ -11,7 +11,7 @@
 
 // DtrackCheck: is Dtrack (the CE track purity, PErrorBudget.cpp) the right factor on P?
 // review/round1/C_referee.md finding 2: P_all_fixed divides P by f0 * Dtrack * D_block, but Dtrack counts CE protons lost from pure tracks (a loss of N, not of P), and f0 already
-// measures the CE-only fraction of the fit tracks. This tallies Dtrack on the events of the P sample (the 6_megaCut event cuts of F9_PlotReconNew.cpp, as in PErrorBudget.cpp) and prints it next
+// measures the CE-only fraction of the fit tracks. This tallies Dtrack on the events of the P sample (the 8_megaCutTube event cuts of F9_PlotReconNew.cpp, as in PErrorBudget.cpp) and prints it next
 // to the Dtrack of the whole run (what P_all_fixed uses) and next to f0 and f1 of the same sample.
 //
 // Read-only: it writes nothing but the printed lines and plots/11_errorBudget/dtrack_check.csv. Run from a run folder after ReconAngleAll.cpp: root -l -b -q 'DtrackCheck.cpp+O'

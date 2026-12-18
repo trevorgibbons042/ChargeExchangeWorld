@@ -11,7 +11,7 @@ export LD_LIBRARY_PATH=/lcrc/project/eic/tgibbons/xxhash-install/lib:/lcrc/proje
 export NCPUS=128 ANA_NTHREADS=128 ACLIC=+O PLOT_PIPELINE=1
 B=/lcrc/project/eic/tgibbons/G4ChargeExchange
 for d in $B/build/root/newPhysics_801_100m_*m/50GeV/*block; do
-  [ -s $d/plots/6_ReconNew_1/6_megaCut/scan_stats.csv ] || continue
+  [ -s $d/plots/6_ReconNew_1/8_megaCutTube/scan_stats.csv ] || continue
   [ $d/plots/6_ReconNew_1/1_noCuts/1_KEEnd.pdf -nt $B/5rootMacros/F9_PlotReconNew.cpp ] && continue
   echo "=== $d"; cd $d
   rsync -a --exclude __pycache__ --exclude "*_cpp.*" --exclude .DS_Store --exclude CLAUDE.md --exclude debug $B/5rootMacros/ $d/

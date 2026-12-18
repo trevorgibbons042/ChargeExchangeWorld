@@ -1,0 +1,13 @@
+#!/bin/bash -l
+#PBS -q backfill
+#PBS -A eic
+#PBS -N dumpCE
+#PBS -l select=1:ncpus=128
+#PBS -l walltime=04:00:00
+#PBS -j oe
+# one-off: writes ce_true_phi.csv (true CE phi, theta, LastAP of the CE recon events of 6_megaCut) of the 4block 0.5 m 12 trk run, for a rebinned phi plot
+cd /lcrc/group/eic/data/NPol/0.00000_Trevor/newPhysics_801_100m_0.5m/25GeV/4block || exit 1
+module load root
+export LD_LIBRARY_PATH=/lcrc/project/eic/tgibbons/xxhash-install/lib:/lcrc/project/eic/tgibbons/gif-lib:$LD_LIBRARY_PATH
+export NCPUS=128
+root -l -b -q 'F9_dumpCE.cpp+O' 2>&1 | grep -aE "dumped|rror|took"

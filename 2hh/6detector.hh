@@ -45,9 +45,9 @@ inline thread_local G4int gEventTrackerTracks = 0;
 inline thread_local std::vector<G4double>* gEventHitZ = nullptr;
 inline thread_local std::vector<G4double>* gEventHitKE = nullptr;
 
-//chance that a tracker plane measures a charged particle that enters it (/detector/trackerEfficiency). 1 = every entry is recorded (off); below 1 each tracker entry is dropped
-//with chance 1 - this, whatever the particle, before it reaches the tracker hit counts, ParticleInfo and TrackerHitsAll. Written to settings.csv.
-inline G4double gTrackerEfficiency = 1.0;
+//chance that a tracker plane measures a charged particle that enters it (/detector/trackerEfficiency). Default 0.95: each tracker entry is dropped with chance 0.05. 1 = every entry is recorded (off); below 1 each tracker entry is dropped
+//with chance 1 - this, whatever the particle, before it reaches the tracker hit counts, ParticleInfo and TrackerHitsAll. Written to settings.csv. Runs made before the default became 0.95 have 1 in their settings.csv.
+inline G4double gTrackerEfficiency = 0.95;
 
 //boundaryType: 0 tracker entry, 1 tracker exit, 2 ZDC, 3 track start
 //the row is only buffered here, FlushParticleInfo (MyTrackingAction::PostUserTrackingAction) decides if the track is saved

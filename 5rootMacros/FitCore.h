@@ -81,7 +81,7 @@ inline double KeAxisMax(){return std::ceil(1.2 * kBeamKE / 5000.0 - 1e-9) * 5000
 inline double ThetaScale(){return 25000.0 / kBeamMomentum;}
 inline double ThetaAxisMax(){return 2.3 * ThetaScale();} // deg
 
-// The beam spread as relative errors, the same for every event. t = (p sin(theta))^2 gives sigma_t / t = 2 sigma_p / p. A_P is -kAPA (1 - exp(-kAPk p)) p sin(theta) (APFromT), so
+// The beam mean momentum uncertainty (the mean p is only known to +-sdP, the width of the beam) as relative errors, the same for every event: all tracks move together, the spread within the beam averages out. t =(p sin(theta))^2 gives sigma_t / t = 2 sigma_p / p. A_P is -kAPA (1 - exp(-kAPk p)) p sin(theta) (APFromT), so
 // A_max and A_min are A at p + sdP and p - sdP and the error is (A_max - A_min) / (2 A), the theta cancels. P is the fit amplitude over A, so P carries the same fraction as A (PFit, AddAErrToP).
 // Only the statistics term of A_eff is a sigma (std / sqrt(n)); the beam, model coefficient and est neutron range terms are all half the A_max to A_min span.
 // pBeam, sdP in MeV/c; kAPk is per GeV in the model.
@@ -197,13 +197,24 @@ inline bool EvenHits(int n, int maxHits){return n >= 2 && n <= maxHits && n % 2 
 
 // The whole-event cuts of the F9_PlotReconNew.cpp folders (KE, even planes, theta, avg hits per plane, megaCut track count), shared with PErrorBudget.cpp so the error budget refits the same rows.
 // ke: MeV, below 0 = no KE cut; theta: cut thetaDeg to [thLo, thHi] (a NAN theta fails); firstTrack: at least 3 planes in the fit and exactly 1 recon track in the event.
-struct EventCut {double ke = -1, thLo = 0, thHi = 1; bool even = false, theta = false, avgOne = false, firstTrack = false; int maxPlanes = 0;};
-inline bool PassEventCut(const EventCut& c, double zdcKEAllD, int nPlanesUsed, int nRecoEv, double thetaDeg, int nPlanesHit, int nTrackerHits){
+// cleanTrack: the per track rule of 7_megaCutClean in place of avgOne and the track count: every plane of the track's own fit has exactly 1 front face event hit (nSharedPlanes == 0, ReconAngleAll.cpp), and at least 3 planes in the fit; the planes of the rest of the event and the track count are not checked (7_megaCutClean adds firstTrack for the track count).
+// tubeMax: mm, below 0 = off; the 8_megaCutTube cut: the tube radius of the track (ReconAngleAll.cpp tubeRadius, the 2 sigma fit error of the block line at the block centre) at most this (a NAN fails). A small radius is a well measured track (many hits, long lever arm).
+// The level is the fixed kMegaTubeMax. The radius takes few discrete values (0.225, 0.246, 0.277, 0.300 mm on the P07 run), so 0.275 mm keeps the tracks up to 0.246 mm and drops the 0.277 mm step.
+constexpr double kMegaTubeMax = 0.275; // mm
+// minPlanes: the 8_megaCutTube cut also needs at least MegaTubeMinPlanes(settings) planes in the fit, nAdditionalTrackers + 3. A track born in the last block has at most nAdditionalTrackers + 2 hits (the plane behind it, the extra planes, the ZDC plane), 3 with one extra plane, and the radius of such a track
+// (0.2705 to 0.284 mm, growing with the block thickness) sits on the 0.275 mm edge: it passed in some runs (0.2 m 2 blocks) and failed in others (0.3 m 2 blocks, 0.2 m 3 blocks), so the runs did not keep the same tracks.
+// With one more plane than that the last block is always out, in every run (4 planes with 1 extra plane, 5 with 2), and the radius cut stays as it was. A run with 1 block has no such track, so its 8_megaCutTube is empty.
+inline int MegaTubeMinPlanes(const std::map<std::string, double>& settings){return (int)std::lround(settings.at("nAdditionalTrackers")) + 3;}
+struct EventCut {double ke = -1, thLo = 0, thHi = 1, tubeMax = -1; bool even = false, theta = false, avgOne = false, firstTrack = false, cleanTrack = false; int maxPlanes = 0, minPlanes = 0;};
+inline bool PassEventCut(const EventCut& c, double zdcKEAllD, int nPlanesUsed, int nRecoEv, double thetaDeg, int nPlanesHit, int nTrackerHits, int nSharedPlanes = 0, double tubeRadius = 0){
+    if (c.cleanTrack && (nSharedPlanes != 0 || nPlanesUsed < 3)) return false; // 7_megaCutClean and 8_megaCutTube: the track's own planes have 1 hit each (not the whole event as avgOne), at least 3 planes; the track count is firstTrack, set by 7_megaCutClean only
     if (c.ke >= 0 && !(std::isfinite(zdcKEAllD) && zdcKEAllD > c.ke)) return false;
     if (c.even && !EvenHits(nPlanesUsed, c.maxPlanes)) return false;
     if (c.theta && !(thetaDeg >= c.thLo && thetaDeg <= c.thHi)) return false;
     if (c.avgOne && !(nPlanesHit > 0 && nTrackerHits == nPlanesHit)) return false;
     if (c.firstTrack && (nPlanesUsed < 3 || nRecoEv != 1)) return false; // no 2 plane tracks (two points always fit a line), only events with 1 recon track
+    if (c.minPlanes > 0 && nPlanesUsed < c.minPlanes) return false; // 8_megaCutTube: MegaTubeMinPlanes
+    if (c.tubeMax >= 0 && !(tubeRadius <= c.tubeMax)) return false;
     return true;
 }
 
@@ -476,7 +487,7 @@ inline void AddFitEquation(TH1* h, const std::vector<std::string>& lines){
 // each proton (aEach) has the beam spread only.
 // The error of P by source (the side box of the A_eff and P fits, PhiCosFit at the end of this file), all in quadrature in err: errFit the likelihood (statistics of the phi), errA the error of A carried over (errAStat
 // the spread of A over the theta distribution, errABeam the beam energy spread, errARange the est neutron theta range), errPhi the est neutron phi range (PhiRange). Each is |P| times a relative error.
-// p is the corrected P (the biases below applied), err its uncertainty. The biases are known one-sided shifts, corrected and not part of err: pRaw the P of the fit before the correction, biasSmear (0 while kApplySmearBias is false) the shift of P from
+// p is the corrected P (the biases below applied), err its uncertainty. The biases are known one-sided shifts, corrected and not part of err: pRaw the P of the fit before the correction, biasSmear (the shift is kept whether or not kApplySmearBias applies it) the shift of P from
 // the recon theta smear of A_eff (AMean::smearBias), biasPhi and biasPhi2 the shifts from the est neutron phi range and the block grid phi range (the dilution D of PhiRange), each signed, dil = D * D2 (1 with no range).
 struct PFit {double p = 0, err = 0, errFit = 0, errA = 0, errAStat = 0, errABeam = 0, errARange = 0, errARange2 = 0, errAModel = 0, errPhi = 0, pRaw = 0, biasSmear = 0, biasPhi = 0, biasPhi2 = 0, dil = 1; bool ok = false, atBound = false;}; // errAModel: the errors of the model coefficients A and k (kModelAFrac); errPhi: the est neutron phi range, |P| (1 / D - 1) of the est neutron range D (PhiRange), its own field and NOT in err (the same shift is corrected in p, review/round1/C_referee.md finding 9); atBound: the Newton step was clamped at +-1 (finding 12), the likelihood maximum is outside [-1, 1], errFit is the local curvature there and not a Gaussian error; errARange2: the block grid theta range, like errARange (AMean::RangeErr2), in errA and in the page syst
 
@@ -530,15 +541,16 @@ inline void AddAErrToP(PFit& r, const AMean& a, const PhiRange* ph = nullptr, bo
     r.errAModel = ap * kModelAFrac;
     r.errARange = aEachBeamOnly || m <= 0 ? 0.0 : ap * a.RangeErr() / m;
     r.errARange2 = aEachBeamOnly || m <= 0 ? 0.0 : ap * a.RangeErr2() / m; // the block grid range, in quadrature with the first
-    // P goes as 1 / A_eff: at A_eff max (rel = the relative A_eff error, terms above in quadrature) it is |P| / (1 + rel), at A_eff min |P| / (1 - rel); the error is half their difference, |P| rel / (1 - rel^2)
-    const double rel = ap > 0 ? std::sqrt(r.errAStat * r.errAStat + r.errABeam * r.errABeam + r.errAModel * r.errAModel + r.errARange * r.errARange + r.errARange2 * r.errARange2) / ap : 0.0;
-    r.errA = rel < 0.99 ? ap * rel / (1 - rel * rel) : ap * rel;
+    // P goes as 1 / A_eff: at A_eff max (rel = the relative A_eff error, terms above in quadrature) it is |P| / (1 + rel), at A_eff min |P| / (1 - rel); the first order error is |P| rel (a 1 sigma propagation; the half span of P / (1 +- rel) differs from it by rel^2 only)
+    // errAStat (std(A) / sqrt(n)) is not in rel: A_eff is exact for the fitted tracks, so its spread is not an error on P (errFit and the bootstrap hold the real statistics); it stays as a field for the information rows
+    const double rel = ap > 0 ? std::sqrt(r.errABeam * r.errABeam + r.errAModel * r.errAModel + r.errARange * r.errARange + r.errARange2 * r.errARange2) / ap : 0.0;
+    r.errA = ap * rel;
     // The biases are corrected, one step each: P = pRaw * A / A_corrected (the fit used the A of the recon theta), then / D of the est neutron phi range, then / D2 of the block grid range.
     // The errors above scale with P, so they are scaled by the same factor and err holds the uncertainties only.
     double p = r.p;
-    const double c = a.Corrected();
-    if (!aEachBeamOnly && m > 0 && c * a.Mean() > 0) p *= a.Mean() / c;
-    r.biasSmear = p - r.pRaw;
+    const double c = a.Mean() - a.smearBias; // A_eff without the recon theta smear; biasSmear is its shift on P whether or not it is applied (kApplySmearBias), so a bias table can show it
+    const double smearFac = !aEachBeamOnly && m > 0 && c * a.Mean() > 0 ? a.Mean() / c : 1.0;
+    r.biasSmear = p * smearFac - p; if (kApplySmearBias) p *= smearFac;
     const double d1 = ph && ph->D() > 1e-6 ? ph->D() : 1.0, d2 = ph2 && ph2->D() > 1e-6 ? ph2->D() : 1.0;
     r.biasPhi = p / d1 - p; p /= d1;
     r.biasPhi2 = p / d2 - p; if (kApplyBlockPhiDilution) p /= d2; // the block grid step only when applied
@@ -549,9 +561,11 @@ inline void AddAErrToP(PFit& r, const AMean& a, const PhiRange* ph = nullptr, bo
     r.err = std::sqrt(r.errFit * r.errFit + r.errA * r.errA); // errPhi is not in err: the same shift is already corrected in p (biases are not errors)
 }
 // The one split of the error of a corrected P into statistics and systematic, for the phi fit pages and scan_stats.csv (round 2 review): stat = errFit (the likelihood), tot = err (errFit and errA in quadrature),
-// syst = what is left, so it holds errAStat, errABeam, errAModel, errARange and errARange2 (in the errA form, not a plain sum). The biases (biasPhi, biasSmear) are corrected in p and are not errors, so they are not in it.
-struct PSplit {double stat = 0, syst = 0, tot = 0;};
-inline PSplit SplitPErr(const PFit& r){PSplit s; s.stat = r.errFit; s.tot = r.err; s.syst = std::sqrt(std::max(0.0, r.err * r.err - r.errFit * r.errFit)); return s;}
+// syst = what is left, so it holds errABeam, errAModel, errARange and errARange2 (in quadrature, errA; errAStat is not an error, A_eff is exact for the fitted tracks). The biases (biasPhi, biasSmear) are corrected in p and are not errors, so they are not in it.
+struct PSplit {double stat = 0, syst = 0, tot = 0, biasSmear = 0, biasPhi = 0, biasPhi2 = 0;}; // bias*: the signed shifts of P, known and not in stat, syst or tot; applied in P: biasPhi always, biasSmear when kApplySmearBias, biasPhi2 when kApplyBlockPhiDilution
+inline PSplit SplitPErr(const PFit& r){PSplit s; s.stat = r.errFit; s.tot = r.err; s.syst = std::sqrt(std::max(0.0, r.err * r.err - r.errFit * r.errFit)); s.biasSmear = r.biasSmear; s.biasPhi = r.biasPhi; s.biasPhi2 = r.biasPhi2; return s;}
+// The one text line of the biases for a plot box (TLatex): each shift on P with whether it is applied. Biases are separate from the +- of the P line.
+inline std::string BiasLine(const PFit& r){return std::string(Form("biases, not in the #pm:  #theta smear %+.3f (%s),  #phi range %+.3f (applied),  block #phi %+.3f (%s)", r.biasSmear, kApplySmearBias ? "applied" : "not applied", r.biasPhi, r.biasPhi2, kApplyBlockPhiDilution ? "applied" : "not applied"));}
 // P of an unbinned fit by Newton's method from 0, limited to -1 to 1: derivs(p, d1, d2) gives dlnL/dP and d2lnL/dP2. Stops when P moves less than tol, or when d2 is not negative.
 template <class D>
 inline double NewtonP(D derivs, double tol, bool* clamped = nullptr){ // clamped (optional) is set true when a step was cut at -1 or 1
@@ -1120,7 +1134,8 @@ inline void PhiCosFit(TCanvas* canvas, TTree* t, const std::string& phiBranch, c
     const std::string pLine = !pText.empty() ? "#bf{" + pText + "}" : std::string(gPTrue > -90 ? Form("#bf{P = %.3f #pm %.3f (stat) #pm %.3f (syst)}, pull %+.1f (total error %.3f)", uf.p, pStat, pSyst, (uf.p - gPTrue) / pTot, pTot) : Form("#bf{P = %.3f #pm %.3f (stat) #pm %.3f (syst)} (total error %.3f)", uf.p, pStat, pSyst, pTot)); // pText: the P with the error budget stat and syst from F9
     tx.DrawLatex(0.13, 0.855, pLine.c_str());
     tx.SetTextSize(0.026);
-    for (size_t i = 0; i < notes.size(); i++) tx.DrawLatex(0.13, 0.80 - 0.034 * i, notes[i].c_str());
+    tx.DrawLatex(0.13, 0.80, BiasLine(uf).c_str()); // the biases of this P, shown apart from the +- above
+    for (size_t i = 0; i < notes.size(); i++) tx.DrawLatex(0.13, 0.766 - 0.034 * i, notes[i].c_str());
     canvas->Modified(); canvas->Update();
     canvas->SaveAs(path.c_str());
     canvas->SetRightMargin(0.30); canvas->SetTopMargin(0.1);

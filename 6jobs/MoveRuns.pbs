@@ -1,0 +1,27 @@
+#!/bin/bash -l
+#PBS -q backfill
+#PBS -A eic
+#PBS -N MoveRuns
+#PBS -l select=1:ncpus=4
+#PBS -l walltime=12:00:00
+#PBS -j oe
+#PBS -m n
+
+# Moves finished scan runs that were left in build/root (their Full.pbs failed at F9 and F9 was rerun by hand) to /lcrc/group/eic/data/NPol/0.00000_Trevor, as Full.pbs does with DEST:
+# the raw sim output (output<n>_t<m>.root) is deleted, the rest is copied (rsync), the file count is checked, then the source folder is removed.
+# A run folder without plots/6_ReconNew_1/8_megaCutTube/scan_stats.csv (F9 not finished) is skipped, so nothing is lost. A destination that exists is skipped too.
+# Submit: qsub -v RUNS="scan2trk_100m_0.7m/50GeV/5block scan4trk_100m_0.7m/25GeV/8block" MoveRuns.pbs
+SRC=/lcrc/project/eic/tgibbons/G4ChargeExchange/build/root
+DST=/lcrc/group/eic/data/NPol/0.00000_Trevor
+for r in $RUNS; do
+    s=$SRC/$r; d=$DST/$r
+    [ -d "$s" ] || { echo "no $s"; continue; }
+    [ -f "$s/plots/6_ReconNew_1/8_megaCutTube/scan_stats.csv" ] || { echo "F9 not finished, skipped $r"; continue; }
+    [ -e "$d" ] && { echo "$d exists, skipped"; continue; }
+    find $s -maxdepth 1 -type f -name 'output*_t*.root' -delete
+    mkdir -p "$(dirname $d)" || continue
+    echo "== $r: $(du -sh $s | cut -f1) to copy"
+    rsync -a $s/ $d/ || { echo "rsync failed for $r, source kept"; continue; }
+    ns=$(find $s -type f | wc -l); nd=$(find $d -type f | wc -l)
+    if [ "$ns" = "$nd" ]; then rm -rf $s; echo "moved $r ($nd files)"; else echo "count differs ($ns vs $nd), source kept"; fi
+done
