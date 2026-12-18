@@ -5,6 +5,7 @@ __pycache__/
 6jobs/*.o[0-9]*
 6jobs/*.e[0-9]*
 6jobs/*.log
+6jobs/**/*.log
 6jobs/spanscan/
 6jobs/tubescan/
 6jobs/move_lists/

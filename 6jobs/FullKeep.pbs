@@ -10,7 +10,7 @@
 #PBS -m n
 
 # One run, start to finish: the sim (./sim <macro>), then the whole analysis chain of 6jobs/run_all.sh in the run folder.
-# Submit with -v MAC=<macro in build/>,RUN=<run folder in build/root> (ScanBlocks.sh with FULL=1 does it for every block count).
+# Submit with -v MAC=<macro in build/>,RUN=<run folder in build/root> (submit/ScanBlocks.sh with FULL=1 does it for every block count).
 # BASE can be overridden to try it on another machine.
 BASE=${BASE:-/lcrc/project/eic/tgibbons/G4ChargeExchange}
 

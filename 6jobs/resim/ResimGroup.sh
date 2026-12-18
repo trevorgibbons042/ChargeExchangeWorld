@@ -16,7 +16,7 @@ ids=""
 for ((i = G * SIZE + 1; i <= G * SIZE + SIZE && i <= total; i++)); do
     read -r t e n < <(sed -n "${i}p" "$LIST")
     case $e in 25) sig=0.92 ;; 50) sig=1.8 ;; *) echo "bad energy $e"; exit 1 ;; esac
-    id=$(ENERGIES="$e:$sig" COUNTS="$n" bash "$HERE/ScanBlocks.sh" run_100m.mac "$t" | grep -E '^[0-9]+\.' | head -1)
+    id=$(ENERGIES="$e:$sig" COUNTS="$n" bash "$HERE/../submit/ScanBlocks.sh" run_100m.mac "$t" | grep -E '^[0-9]+\.' | head -1)
     echo "$(date) group $G: $t m $e GeV $n blocks as $id (run $i of $total)"
     ids="${ids:+$ids:}$id"
 done

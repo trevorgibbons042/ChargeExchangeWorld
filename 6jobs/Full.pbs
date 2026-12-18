@@ -10,7 +10,7 @@
 #PBS -m n
 
 # One run, start to finish: the sim (./sim <macro>), then the whole analysis chain of 6jobs/run_all.sh in the run folder.
-# Submit with -v MAC=<macro in build/>,RUN=<run folder in build/root> (ScanBlocks.sh with FULL=1 does it for every block count).
+# Submit with -v MAC=<macro in build/>,RUN=<run folder in build/root> (submit/ScanBlocks.sh with FULL=1 does it for every block count).
 # BASE can be overridden to try it on another machine.
 BASE=${BASE:-/lcrc/project/eic/tgibbons/G4ChargeExchange}
 
@@ -42,7 +42,7 @@ rsync -a $BASE/6jobs/run_all.sh $BASE/6jobs/run_norecon.sh $BASE/6jobs/plot.sh $
 
 export NCPUS=128 # the script and plot.sh split these between their steps and lanes (NThreads(), FitCore.h)
 export ACLIC=${ACLIC-+O} # compiled with ACLiC (see Plot.pbs)
-export ANA_MISALIGN_NSEED=${ANA_MISALIGN_NSEED-1} ANA_MISALIGN_MM=${ANA_MISALIGN_MM-1.0} # tracker misalignment on: ReconAngleAll refits every track with random plane offsets in its one pass (Misalign.h; the defaults of misalign.sh), PErrorBudget reads it. -v ANA_MISALIGN_NSEED=0 turns it off
+export ANA_MISALIGN_NSEED=${ANA_MISALIGN_NSEED-1} ANA_MISALIGN_MM=${ANA_MISALIGN_MM-1.0} # tracker misalignment on: ReconAngleAll refits every track with random plane offsets in its one pass (Misalign.h; the defaults of scans/misalign.sh), PErrorBudget reads it. -v ANA_MISALIGN_NSEED=0 turns it off
 
 zsh run_all.sh
 status=$?
@@ -52,7 +52,7 @@ if [ $status -eq 0 ]; then
     rm -f cuts/cut_Plot3DAllPart.root # cut_Plot3DAllPart.root only exists in runs made before the Plot3D copies were dropped; cuts/cut_events.root stays (it is small and the error budget reads it)
 fi
 
-# DEST (-v DEST=<dir>, ScanThickness.sh): the run is finished, so the sim output goes and the run folder moves to $DEST/$RUN. A copy, then the delete: build/root and the data area are different filesystems,
+# DEST (-v DEST=<dir>, submit/ScanThickness.sh): the run is finished, so the sim output goes and the run folder moves to $DEST/$RUN. A copy, then the delete: build/root and the data area are different filesystems,
 # and the folder in build/root is only removed when the copy worked. A failed chain keeps its run folder where it is.
 if [ $status -eq 0 ] && [ -n "$DEST" ]; then
     rm -f output*_t*.root

@@ -1,4 +1,4 @@
-# Sourced by SubmitEvents.sh and SubmitPlots.sh, from the 6jobs folder, with RUN set (the run folder in build/root).
+# Sourced by submit/SubmitEvents.sh and submit/SubmitPlots.sh, from the 6jobs folder, with RUN set (the run folder in build/root).
 # submit <job name> <step> [job ids it waits for, colon separated] [ncpus, default the Plot.pbs line]: prints the new job id.
 # The ncpus also go to the job as NCPUS, its thread count (Plot.pbs: ANA_NTHREADS), so a 128 cpu job runs 128 threads.
 submit() {

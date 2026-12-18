@@ -7,7 +7,7 @@
 #PBS -l walltime=12:00:00
 #PBS -j oe
 
-# One step of the analysis chain (6jobs/run_all.sh) or one lane of the plotting chain (6jobs/plot.sh) for one run folder, submitted by SubmitEvents.sh or SubmitPlots.sh
+# One step of the analysis chain (6jobs/run_all.sh) or one lane of the plotting chain (6jobs/plot.sh) for one run folder, submitted by submit/SubmitEvents.sh or submit/SubmitPlots.sh
 # with -v RUN=<folder in build/root>,STEP=<step name>,NCPUS=<threads>.
 # The macros run from the run folder's own copy (the Submit scripts copy them in), so the ACLiC libraries of parallel jobs do not collide.
 # BASE can be overridden to try the step list on another machine.
@@ -28,8 +28,8 @@ echo Run folder: $RUN, step: $STEP
 
 # The same lanes as plot.sh: a lane holds the macros that write into the same plots/ folders or read another's csv files
 case $STEP in
-    cutevents) macros=('CutPlots.cpp("events")') ;; # SubmitEvents.sh: the analysis chain of run_all.sh
-    analysis) macros=('CutPlots.cpp("events")' 'ReconAngleAll.cpp' 'CalcAPandT.cpp' 'CutPlots.cpp("count")') ;; # SubmitEvents.sh: the four analysis steps in one job, one after the other, all the cores each (F1_2_Plot3D.cpp reads AnglesRaw itself, CutPlots zdc writes nothing)
+    cutevents) macros=('CutPlots.cpp("events")') ;; # submit/SubmitEvents.sh: the analysis chain of run_all.sh
+    analysis) macros=('CutPlots.cpp("events")' 'ReconAngleAll.cpp' 'CalcAPandT.cpp' 'CutPlots.cpp("count")') ;; # submit/SubmitEvents.sh: the four analysis steps in one job, one after the other, all the cores each (F1_2_Plot3D.cpp reads AnglesRaw itself, CutPlots zdc writes nothing)
     recon)    macros=('ReconAngleAll.cpp') ;; # the event recon (cuts/cut_angles_all.root, needs TrackerHitsAll from the sim)
     reconnew) macros=('CutPlots.cpp("events")' 'ReconAngleAll.cpp' 'F9_PlotReconNew.cpp') ;; # only plots/6_ReconNew_1: CutPlots events first (cut_CE.root, which PlotReconNew opens), then the event recon (cuts/cut_angles_all.root), then its plots; nothing else of the chain
     plotnew)  macros=('F9_PlotReconNew.cpp' ${USE_BDT:+'F10_BDTCuts.cpp'}) ;; # F10 only with -v USE_BDT=1. Only the plots of plots/6_ReconNew_1, cuts/cut_angles_all.root is there from reconnew

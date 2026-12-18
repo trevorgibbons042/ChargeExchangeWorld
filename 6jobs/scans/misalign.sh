@@ -3,7 +3,7 @@
 # ReconAngleAll refits every track with the plane offsets in the same pass as the recon (ANA_MISALIGN_NSEED, ANA_MISALIGN_MM, Misalign.h) and writes
 # cuts/misalign_tracks.root and plots/11_errorBudget/misalignment.csv, then PErrorBudget folds it into P_result.csv and misalignment_P.csv. Args: nSeed offsetMm.
 # It reruns the recon, which rewrites cut_angles_all.root and cut_events.root with the same rows.
-# Submit with: qsub -v RUN=<run>,SCRIPT=/lcrc/project/eic/tgibbons/G4ChargeExchange/6jobs/misalign.sh Analysis.pbs
+# Submit with: qsub -v RUN=<run>,SCRIPT=/lcrc/project/eic/tgibbons/G4ChargeExchange/6jobs/scans/misalign.sh Analysis.pbs
 NSEED=${1:-20}
 OFFSET=${2:-1.0}
 t0=$SECONDS

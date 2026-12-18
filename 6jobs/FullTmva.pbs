@@ -10,7 +10,7 @@
 #PBS -m n
 
 # FullTmva.pbs is Full.pbs plus the BDT (run_tmva.sh, F9_PlotReconNew and F10_BDTCuts again with the scores, TmvaCrossVal). One run, start to finish: the sim (./sim <macro>), then the whole analysis chain of 6jobs/run_all.sh in the run folder.
-# Submit with -v MAC=<macro in build/>,RUN=<run folder in build/root> (ScanBlocks.sh with FULL=1 does it for every block count).
+# Submit with -v MAC=<macro in build/>,RUN=<run folder in build/root> (submit/ScanBlocks.sh with FULL=1 does it for every block count).
 # BASE can be overridden to try it on another machine.
 BASE=${BASE:-/lcrc/project/eic/tgibbons/G4ChargeExchange}
 
@@ -38,7 +38,7 @@ ls $BASE/build/root/$RUN/output0_t*.root > /dev/null 2>&1 || { echo "no sim outp
 # the analysis chain, as Analysis.pbs
 cd $BASE/build/root/$RUN || exit 1
 $BASE/6jobs/copy_macros.sh $BASE/build/root/$RUN/
-rsync -a $BASE/6jobs/run_all.sh $BASE/6jobs/run_norecon.sh $BASE/6jobs/plot.sh $BASE/6jobs/run_lib.sh $BASE/6jobs/preflight.sh $BASE/6jobs/to_png.sh $BASE/6jobs/run_tmva.sh $BASE/build/root/$RUN/ # the scripts of the chain live in 6jobs/
+rsync -a $BASE/6jobs/run_all.sh $BASE/6jobs/run_norecon.sh $BASE/6jobs/plot.sh $BASE/6jobs/run_lib.sh $BASE/6jobs/preflight.sh $BASE/6jobs/to_png.sh $BASE/6jobs/tmva/run_tmva.sh $BASE/build/root/$RUN/ # the scripts of the chain live in 6jobs/
 [ -n "$SKIPSIM" ] && rm -rf cuts plots # a rerun starts from clean cuts/ and plots/ (run_all.sh remakes them from the sim output)
 
 export USE_BDT=1 NCPUS=128 # the script and plot.sh split these between their steps and lanes (NThreads(), FitCore.h)

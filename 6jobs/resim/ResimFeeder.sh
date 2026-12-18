@@ -23,7 +23,7 @@ while [ $SECONDS -lt $end ]; do
     while [ "$k" -lt "$GROUP" ] && [ "$pos" -lt "$total" ]; do
         read -r t e n < <(sed -n "$((pos + 1))p" "$LIST")
         case $e in 25) sig=0.92 ;; 50) sig=1.8 ;; *) echo "bad energy $e"; exit 1 ;; esac
-        id=$(ENERGIES="$e:$sig" COUNTS="$n" bash "$HERE/ScanBlocks.sh" run_100m.mac "$t" | grep -E '^[0-9]+\.' | head -1)
+        id=$(ENERGIES="$e:$sig" COUNTS="$n" bash "$HERE/../submit/ScanBlocks.sh" run_100m.mac "$t" | grep -E '^[0-9]+\.' | head -1)
         echo "$(date) submitted $t m $e GeV $n blocks as $id ($((pos + 1)) of $total, $cur jobs before the group)"
         pos=$((pos + 1)); k=$((k + 1))
         echo "$pos" > "$POS"
