@@ -7,7 +7,7 @@
 #PBS -l walltime=12:00:00
 #PBS -j oe
 
-# One step of the analysis chain (6jobs/run_all.sh) or one lane of the plotting chain (6jobs/plot.sh) for one run folder, submitted by submit/SubmitEvents.sh or submit/SubmitPlots.sh
+# One step of the analysis chain (6jobs/chain/run_all.sh) or one lane of the plotting chain (6jobs/chain/plot.sh) for one run folder, submitted by submit/SubmitEvents.sh or submit/SubmitPlots.sh
 # with -v RUN=<folder in build/root>,STEP=<step name>,NCPUS=<threads>.
 # The macros run from the run folder's own copy (the Submit scripts copy them in), so the ACLiC libraries of parallel jobs do not collide.
 # BASE can be overridden to try the step list on another machine.

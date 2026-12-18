@@ -7,7 +7,7 @@
 #PBS -j oe
 #PBS -m n
 
-# Moves finished scan runs that were left in build/root (their Full.pbs failed at F9 and F9 was rerun by hand) to /lcrc/group/eic/data/NPol/0.00000_Trevor, as Full.pbs does with DEST:
+# Moves finished scan runs that were left in build/root (their pbs/Full.pbs failed at F9 and F9 was rerun by hand) to /lcrc/group/eic/data/NPol/0.00000_Trevor, as pbs/Full.pbs does with DEST:
 # the raw sim output (output<n>_t<m>.root) is deleted, the rest is copied (rsync), the file count is checked, then the source folder is removed.
 # A run folder without plots/6_ReconNew_1/8_megaCutTube/scan_stats.csv (F9 not finished) is skipped, so nothing is lost. A destination that exists is skipped too.
 # Submit: qsub -v RUNS="scan2trk_100m_0.7m/50GeV/5block scan4trk_100m_0.7m/25GeV/8block" MoveRuns.pbs

@@ -1,5 +1,5 @@
 #!/bin/bash
-# 1B events at 0.5 m total carbon, 4 CE blocks, 12 trackers (nAdditionalTrackers 1), as NSUB independent 100M runs per energy (Full.pbs jobs, backfill is capped at 12 h).
+# 1B events at 0.5 m total carbon, 4 CE blocks, 12 trackers (nAdditionalTrackers 1), as NSUB independent 100M runs per energy (pbs/Full.pbs jobs, backfill is capped at 12 h).
 # Each sub-run s<i> has its own sim seed (1sim.cc) and run folder DEST/newPhysics_801_1b_s<i>_0.5m/<E>GeV/4block, so the 10 cuts/ folders can be combined afterwards.
 # 25 GeV first, then 50 GeV (the fast runs go first).
 # Usage: bash submit/Scan1B.sh [NSUB, default 10]. Environment: DEST, THICK (default 0.5).

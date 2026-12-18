@@ -1,4 +1,4 @@
-# BDT options test: TmvaCrossVal.cpp once per option set, the same subsample rows each time. Run by Analysis.pbs with -v RUN=<run>,SCRIPT=run_tmva_cv_opts.sh
+# BDT options test: TmvaCrossVal.cpp once per option set, the same subsample rows each time. Run by pbs/Analysis.pbs with -v RUN=<run>,SCRIPT=run_tmva_cv_opts.sh
 # Writes crossval_opts/<label>.txt per run, the ROC integral per fold. Compare to crossval/crossvalidation_summary.txt (MinNodeSize=10%, MaxDepth=3).
 
 source ./run_lib.sh # run <macro>: times it, ACLiC or interpreted

@@ -10,8 +10,8 @@ source submit/submit_lib.sh
 for RUN in "$@"; do
     RUN=${RUN%/}
     [ -f "../build/root/$RUN/settings.csv" ] || { echo "no ../build/root/$RUN/settings.csv, skipped"; continue; }
-    ./copy_macros.sh "../build/root/$RUN/" || exit 1 # the job runs the run folder's copy of the macros
-    rsync -a ../6jobs/run_all.sh ../6jobs/run_norecon.sh ../6jobs/plot.sh ../6jobs/run_lib.sh ../6jobs/preflight.sh ../6jobs/to_png.sh "../build/root/$RUN/" || exit 1 # the scripts of the chain live in 6jobs/
+    chain/copy_macros.sh "../build/root/$RUN/" || exit 1 # the job runs the run folder's copy of the macros
+    rsync -a ../6jobs/chain/run_all.sh ../6jobs/chain/run_norecon.sh ../6jobs/chain/plot.sh ../6jobs/chain/run_lib.sh ../6jobs/chain/preflight.sh ../6jobs/chain/to_png.sh "../build/root/$RUN/" || exit 1 # the scripts of the chain live in 6jobs/
     if [ -f "../build/root/$RUN/cuts/cut_angles_all.root" ]; then step=plotnew; else step=reconnew; fi
     echo "$RUN $step $(submit PlotNew $step "" 128)"
 done

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Submits the analysis chain of 6jobs/run_all.sh for one run folder as PBS jobs (Plot.pbs), then the plot chain (submit/SubmitPlots.sh), each job waiting for the ones it needs:
+# Submits the analysis chain of 6jobs/chain/run_all.sh for one run folder as PBS jobs (pbs/Plot.pbs), then the plot chain (submit/SubmitPlots.sh), each job waiting for the ones it needs:
 #   CutPlots events -> ReconAngleAll -> CalcAPandT, and CutPlots count after CutPlots events, then CutPlots and the plot jobs after both.
 # Usage: bash submit/SubmitEvents.sh <folder in build/root>, e.g. bash submit/SubmitEvents.sh Physics_801
 # Needs output0_t*.root and settings.csv in the run folder.
@@ -15,10 +15,10 @@ case "$MODE" in
 esac
 source submit/submit_lib.sh
 mkdir -p "../build/root/$RUN/cuts"
-./copy_macros.sh "../build/root/$RUN/" || exit 1 # the jobs run the run folder's copy of the macros
-rsync -a ../6jobs/run_all.sh ../6jobs/run_norecon.sh ../6jobs/plot.sh ../6jobs/run_lib.sh ../6jobs/preflight.sh ../6jobs/to_png.sh "../build/root/$RUN/" || exit 1 # the scripts of the chain live in 6jobs/
+chain/copy_macros.sh "../build/root/$RUN/" || exit 1 # the jobs run the run folder's copy of the macros
+rsync -a ../6jobs/chain/run_all.sh ../6jobs/chain/run_norecon.sh ../6jobs/chain/plot.sh ../6jobs/chain/run_lib.sh ../6jobs/chain/preflight.sh ../6jobs/chain/to_png.sh "../build/root/$RUN/" || exit 1 # the scripts of the chain live in 6jobs/
 
-# CutPlots events, Recon, Calc, CutPlots count and CutPlots run as one job on a whole node, one after the other (Plot.pbs)
+# CutPlots events, Recon, Calc, CutPlots count and CutPlots run as one job on a whole node, one after the other (pbs/Plot.pbs)
 # ANA_AFTER (optional) is a job id this Analysis job waits for, so several runs read the disk one after another (submit/ScanBlockAnalysis.sh); afterany so one failed run does not stall the rest. ANA_ID_FILE (optional) gets this job's id.
 ana=$(DEPKIND=afterany submit Analysis analysis "$ANA_AFTER" 128)
 [ -n "$ANA_ID_FILE" ] && echo "$ana" > "$ANA_ID_FILE"

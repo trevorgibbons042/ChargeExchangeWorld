@@ -1,4 +1,4 @@
-# Drop-one test of the signal vs background BDT inputs on one run folder: TmvaCrossVal.cpp once per input left out, plus "none" as the baseline. Run by Analysis.pbs with -v RUN=<run>,SCRIPT=run_tmva_cv_drop.sh
+# Drop-one test of the signal vs background BDT inputs on one run folder: TmvaCrossVal.cpp once per input left out, plus "none" as the baseline. Run by pbs/Analysis.pbs with -v RUN=<run>,SCRIPT=run_tmva_cv_drop.sh
 # Reuses cuts/cut_tmva_signal.root and cut_tmva_background.root of an earlier run_tmva.sh. One run after the other: every run rebuilds the same subsample files (the same rows each time, so the folds are comparable).
 # Writes crossval_drop/<input>.txt per run and the means to tmva_crossval_drop.log.
 

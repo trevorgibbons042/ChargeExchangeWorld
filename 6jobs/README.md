@@ -5,7 +5,9 @@ PBS scripts for the simulation and the analysis chain. Queue `backfill`, account
 ```
 cd /lcrc/project/eic/tgibbons/G4ChargeExchange/6jobs
 ```
-Folders. The job entry points you `qsub` (Full*, Analysis, Plot, Run.pbs) and the chain scripts copied into run folders (run_all, run_norecon, plot, run_lib, preflight, to_png, stash_mac, copy_macros) stay here. Everything else is in a subfolder. Run every script from this folder, for example `bash submit/Run.sh run_0.mac`.
+Folders. Run every script from this folder, for example `bash submit/Run.sh run_0.mac` or `qsub -v RUN=<run> pbs/Analysis.pbs`.
+- `pbs/` the jobs you `qsub`: `Full.pbs`, `FullKeep.pbs`, `FullTmva.pbs`, `Analysis.pbs`, `Plot.pbs`, `Run.pbs`.
+- `chain/` the scripts that are copied into each run folder (`run_all.sh`, `run_norecon.sh`, `plot.sh`, `run_lib.sh`, `preflight.sh`, `to_png.sh`) and the helpers `copy_macros.sh` and `stash_mac.sh`.
 - `submit/` the scripts you start by hand: `Run.sh`, `SubmitEvents.sh`, `SubmitPlots.sh`, `SubmitPlotNew.sh`, `ScanBlocks.sh`, `ScanBlocksEach.sh`, `ScanBlockAnalysis.sh`, `ScanThickness.sh`, `ScanGrid*.sh`, `ScanTrackers.sh`, `Scan1B.sh`.
 - `tmva/` the BDT scripts (`run_tmva*.sh`, `crossval.pbs`, `f9bdt.pbs`).
 - `resim/` the resimulation feeder.
@@ -22,7 +24,7 @@ Folders. The job entry points you `qsub` (Full*, Analysis, Plot, Run.pbs) and th
 bash submit/Run.sh <macro>
 ```
 
-Runs `./sim <macro>` in `build/` on one 128-cpu node. The macro is a file in `build/`, for example `bash submit/Run.sh run_0.mac`. The job is named `Run_<macro name>`. Plain `qsub Run.pbs` still works and runs `run_0.mac`. The job sets `G4FORCENUMBEROFTHREADS=128`, so the sim uses 128 threads whatever the macro's `/run/numberOfThreads` says. When the sim finishes cleanly, `stash_mac.sh` moves the macro into its run folder (`build/root/<run>/`), so `build/` keeps only the templates. `run_0.mac` and `run_nophysics.mac` always stay, and so does the macro of a failed run. `Full.pbs` does the same after its sim step.
+Runs `./sim <macro>` in `build/` on one 128-cpu node. The macro is a file in `build/`, for example `bash submit/Run.sh run_0.mac`. The job is named `Run_<macro name>`. Plain `qsub pbs/Run.pbs` still works and runs `run_0.mac`. The job sets `G4FORCENUMBEROFTHREADS=128`, so the sim uses 128 threads whatever the macro's `/run/numberOfThreads` says. When the sim finishes cleanly, `stash_mac.sh` moves the macro into its run folder (`build/root/<run>/`), so `build/` keeps only the templates. `run_0.mac` and `run_nophysics.mac` always stay, and so does the macro of a failed run. `pbs/Full.pbs` does the same after its sim step.
 
 ```
 bash submit/ScanBlocks.sh <template macro> <total thickness m> [dz m]
@@ -30,7 +32,7 @@ bash submit/ScanBlocks.sh <template macro> <total thickness m> [dz m]
 
 Block scan. Writes one macro per block count (1, 3, 5, 7, 9) and beam energy from the template in `build/`, each with `/detector/CarbonThickness` set to the total divided by the count, and submits each with `submit/Run.sh`. The energies are 25 GeV with a 0.92 GeV sigma, 50 GeV with 1.8 GeV and 137.5 GeV with 5 GeV, set through `/randGun/Energy` and `/randGun/EnergySD` and replacing any energy lines in the template, so one call submits 15 jobs. The run folder becomes `<folder>_<total>m/<E>GeV/<n>block` in `build/root/`, and `submit/ScanBlockAnalysis.sh` analyses them all. dz (default 0.025 m) is the gap between the edge of a block and the edge of its tracker. It refuses if the trackers of neighbouring blocks would meet: the slot spacing 7.7 m / (n + 1) must exceed the block thickness plus 2 dz. Example: `bash submit/ScanBlocks.sh run_0.mac 0.4`.
 
-`COUNTS="1 2 3"` and `ENERGIES="25:0.92"` (environment, energy:sigma in GeV) replace the block counts and energies. `FULL=1` submits every run as one `Full.pbs` job, named `Full_<E>GeV_<n>block`, that runs the sim and then the whole analysis chain (`run_all.sh`: both recons, all plots) in the run folder, so a scan is one job per block count with nothing left to submit. Example, 25 GeV with blocks 1 to 11: `COUNTS="1 2 3 4 5 6 7 8 9 10 11" ENERGIES="25:0.92" FULL=1 bash submit/ScanBlocks.sh run_801_250m.mac 0.4`.
+`COUNTS="1 2 3"` and `ENERGIES="25:0.92"` (environment, energy:sigma in GeV) replace the block counts and energies. `FULL=1` submits every run as one `pbs/Full.pbs` job, named `Full_<E>GeV_<n>block`, that runs the sim and then the whole analysis chain (`run_all.sh`: both recons, all plots) in the run folder, so a scan is one job per block count with nothing left to submit. Example, 25 GeV with blocks 1 to 11: `COUNTS="1 2 3 4 5 6 7 8 9 10 11" ENERGIES="25:0.92" FULL=1 bash submit/ScanBlocks.sh run_801_250m.mac 0.4`.
 
 ```
 bash submit/ScanBlocksEach.sh <template macro> <thickness of each block m> [dz m]
@@ -79,12 +81,12 @@ The 4th argument is a folder of `plots/` (a leading `plots/` is dropped). The sc
 - `1_position`, `2_energy`: Plot3D.
 `4_CEblock`: CEblock. `7_secondaryCE`: SecCE. These write csv files the next macro reads, so the whole lane reruns and only the named folder is deleted first.
 
-An unknown folder is refused before anything is deleted. The new steps `plot3d` (Plot3D parts in `PARTS`, joined with `+`, for example `PARTS=2:1+3:1+4:1`) and `quality` can also be given to `Plot.pbs` by hand.
+An unknown folder is refused before anything is deleted. The new steps `plot3d` (Plot3D parts in `PARTS`, joined with `+`, for example `PARTS=2:1+3:1+4:1`) and `quality` can also be given to `pbs/Plot.pbs` by hand.
 
 ## Whole chain in a single job
 
 ```
-qsub -v RUN=<run> Analysis.pbs
+qsub -v RUN=<run> pbs/Analysis.pbs
 ```
 
 Runs `run_all.sh` on one 128-cpu node; the job copies the macros in itself.
@@ -92,19 +94,19 @@ Runs `run_all.sh` on one 128-cpu node; the job copies the macros in itself.
 Without ReconAngleAll (reuses `cuts/cut_angles_all.root`):
 
 ```
-qsub -v RUN=<run>,SCRIPT=run_norecon.sh Analysis.pbs
+qsub -v RUN=<run>,SCRIPT=run_norecon.sh pbs/Analysis.pbs
 ```
 
 Signal vs background BDT (`run_tmva.sh`: TmvaSplit, TmvaTrain, TmvaApply; ReconAngleAll only when `cuts/cut_angles_all.root` is missing, `FORCE_RECON=1` reruns it). Each step logs to `tmva_*.log` in the run folder; `PRESCALE` (default 2) keeps every 2nd event (the training half; the other events are left out of the BDT cut fits of F9_PlotReconNew.cpp, `cuts/tmva_prescale.txt`):
 
 ```
-qsub -v RUN=<run>,SCRIPT=run_tmva.sh Analysis.pbs
+qsub -v RUN=<run>,SCRIPT=run_tmva.sh pbs/Analysis.pbs
 ```
 
 ## One step by hand
 
 ```
-qsub -v RUN=<run>,STEP=<step>,NCPUS=16 Plot.pbs
+qsub -v RUN=<run>,STEP=<step>,NCPUS=16 pbs/Plot.pbs
 ```
 
 Steps: `cutevents`, `analysis`, `recon`, `reconnew`, `plotnew`, `calc`, `countce`, `plot3d`, `ceblock`, `calcplots` (3_ReconCalcVals and 5_fomCalc), `secce`, `pdfs`. Copy the macros into the run folder first.

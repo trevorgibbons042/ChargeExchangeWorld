@@ -1,6 +1,6 @@
 #!/bin/bash
-# Thickness scan in batches: one batch is one total thickness, 25 and 50 GeV x 1 to 6 blocks = 12 Full.pbs jobs (the sim, the whole analysis chain, then the output*_t*.root go and the run folder
-# moves to DEST/<folder>_<t>m/<E>GeV/<n>block, Full.pbs with DEST). Each batch submits a 1 cpu job that waits for its 12 jobs (afterany: one failed run does not stop the scan) and starts the next one,
+# Thickness scan in batches: one batch is one total thickness, 25 and 50 GeV x 1 to 6 blocks = 12 pbs/Full.pbs jobs (the sim, the whole analysis chain, then the output*_t*.root go and the run folder
+# moves to DEST/<folder>_<t>m/<E>GeV/<n>block, pbs/Full.pbs with DEST). Each batch submits a 1 cpu job that waits for its 12 jobs (afterany: one failed run does not stop the scan) and starts the next one,
 # so no more than 12 jobs and one waiting job exist at a time (LCRC allows about 70).
 # Usage: bash submit/ScanThickness.sh 0.1 0.2 0.3 ... 1.1   (the first thickness now, the others one after the other)
 # Extra trackers per block count: 12 planes on 1 to 4 and 6 blocks, 10 on 5 (2 n planes of the stack + nAdditionalTrackers per gap, FitCore.h StackZ).

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Submits the plotting chain for one run folder as PBS jobs (Plot.pbs), the lanes of 6jobs/plot.sh in parallel, instead of running plot.sh in one go.
+# Submits the plotting chain for one run folder as PBS jobs (pbs/Plot.pbs), the lanes of 6jobs/chain/plot.sh in parallel, instead of running plot.sh in one go.
 # Usage: bash submit/SubmitPlots.sh <folder in build/root> [job ids the first job waits for, colon separated] [first job] [plots/ folder to redo], e.g. bash submit/SubmitPlots.sh Physics_xs1e10
 # The Pdfs job is only submitted with PDFS=1 in the environment or with Pdfs as the first job (the examples below that mention it need one of them).
 # first job: Plot3D (default), CEblock, SecCE or Pdfs. The jobs before it are not submitted, so e.g. "CEblock" runs CEblock, SecCE and Pdfs: bash submit/SubmitPlots.sh Physics_801 "" CEblock
@@ -34,8 +34,8 @@ if [ -n "$TARGET" ]; then
     rm -rf "../build/root/$RUN/plots/$TARGET" || exit 1 # the old plots go, so nothing stale stays beside the new ones
 fi
 
-./copy_macros.sh "../build/root/$RUN/" || exit 1 # the jobs run the run folder's copy of the macros
-rsync -a ../6jobs/run_all.sh ../6jobs/run_norecon.sh ../6jobs/plot.sh ../6jobs/run_lib.sh ../6jobs/preflight.sh ../6jobs/to_png.sh "../build/root/$RUN/" || exit 1 # the scripts of the chain live in 6jobs/
+chain/copy_macros.sh "../build/root/$RUN/" || exit 1 # the jobs run the run folder's copy of the macros
+rsync -a ../6jobs/chain/run_all.sh ../6jobs/chain/run_norecon.sh ../6jobs/chain/plot.sh ../6jobs/chain/run_lib.sh ../6jobs/chain/preflight.sh ../6jobs/chain/to_png.sh "../build/root/$RUN/" || exit 1 # the scripts of the chain live in 6jobs/
 # a run from the start (no folder, no first job or CutPlots) rebuilds every plot: the old plots/ and the Plot3D logs go first, so nothing of an older macro version stays beside the new files. cuts/ stays.
 if [ -z "$TARGET" ] && [ -n "$WIPE" ]; then
     rm -rf "../build/root/$RUN/plots"; rm -f ../build/root/$RUN/Plot3D_sub*.log
@@ -52,7 +52,7 @@ on() { [ "$1" = "$FROM" ] || case " $ORDER " in *" $FROM "*"$1 "*) return 0;; *)
 
 # the lanes wait for the ids in $2 (the analysis job of submit/SubmitEvents.sh), if any
 w=$2
-on Plot3D && p3=$(submit Plot3D plot3d "$w" 128) # Plot3D runs three processes side by side (Plot.pbs)
+on Plot3D && p3=$(submit Plot3D plot3d "$w" 128) # Plot3D runs three processes side by side (pbs/Plot.pbs)
 on CEblock && ce=$(submit CEblock ceblock "$w")
 on SecCE && sec=$(submit SecCE secce "$w")
 # tidy and crop once every lane has ended, so the pdfs of the lanes that worked are still finished when one failed

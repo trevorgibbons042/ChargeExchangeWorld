@@ -1,4 +1,4 @@
-# Signal vs background BDT on one run folder: TmvaSplit, TmvaTrain, TmvaApply (5rootMacros/Tmva*.cpp). Run by Analysis.pbs with -v RUN=<run>,SCRIPT=run_tmva.sh[,PRESCALE=2][,FORCE_RECON=1]
+# Signal vs background BDT on one run folder: TmvaSplit, TmvaTrain, TmvaApply (5rootMacros/Tmva*.cpp). Run by pbs/Analysis.pbs with -v RUN=<run>,SCRIPT=run_tmva.sh[,PRESCALE=2][,FORCE_RECON=1]
 # ReconAngleAll runs only when cuts/cut_angles_all.root is missing (FORCE_RECON=1 reruns it). Every step writes its full output to its own log in the run folder, so `tail -f tmva_train.log` shows the progress.
 # Outputs: cuts/cut_tmva_signal.root, cuts/cut_tmva_background.root, resultTMVAtraining_SigBkg.root (TMVA::TMVAGui), dataset/weights/SigBkg_BDT.weights.xml, cuts/tmva_scores.root.
 

@@ -9,7 +9,7 @@
 
 #PBS -m n
 
-# One run, start to finish: the sim (./sim <macro>), then the whole analysis chain of 6jobs/run_all.sh in the run folder.
+# One run, start to finish: the sim (./sim <macro>), then the whole analysis chain of 6jobs/chain/run_all.sh in the run folder.
 # Submit with -v MAC=<macro in build/>,RUN=<run folder in build/root> (submit/ScanBlocks.sh with FULL=1 does it for every block count).
 # BASE can be overridden to try it on another machine.
 BASE=${BASE:-/lcrc/project/eic/tgibbons/G4ChargeExchange}
@@ -30,18 +30,18 @@ if [ -z "$SKIPSIM" ]; then
     cd $BASE/build || exit 1
     export G4FORCENUMBEROFTHREADS=128 # all 128 cpus of the node, whatever the macro's /run/numberOfThreads says
     ./sim $MAC
-    bash $BASE/6jobs/stash_mac.sh "$MAC" $? # a finished run's macro moves into its run folder, so build/ keeps only the templates
+    bash $BASE/6jobs/chain/stash_mac.sh "$MAC" $? # a finished run's macro moves into its run folder, so build/ keeps only the templates
 fi
 ls $BASE/build/root/$RUN/output0_t*.root > /dev/null 2>&1 || { echo "no sim output in $RUN, stopping"; exit 1; }
 
-# the analysis chain, as Analysis.pbs
+# the analysis chain, as pbs/Analysis.pbs
 cd $BASE/build/root/$RUN || exit 1
-$BASE/6jobs/copy_macros.sh $BASE/build/root/$RUN/
-rsync -a $BASE/6jobs/run_all.sh $BASE/6jobs/run_norecon.sh $BASE/6jobs/plot.sh $BASE/6jobs/run_lib.sh $BASE/6jobs/preflight.sh $BASE/6jobs/to_png.sh $BASE/build/root/$RUN/ # the scripts of the chain live in 6jobs/
+$BASE/6jobs/chain/copy_macros.sh $BASE/build/root/$RUN/
+rsync -a $BASE/6jobs/chain/run_all.sh $BASE/6jobs/chain/run_norecon.sh $BASE/6jobs/chain/plot.sh $BASE/6jobs/chain/run_lib.sh $BASE/6jobs/chain/preflight.sh $BASE/6jobs/chain/to_png.sh $BASE/build/root/$RUN/ # the scripts of the chain live in 6jobs/
 [ -n "$SKIPSIM" ] && rm -rf cuts plots # a rerun starts from clean cuts/ and plots/ (run_all.sh remakes them from the sim output)
 
 export NCPUS=128 # the script and plot.sh split these between their steps and lanes (NThreads(), FitCore.h)
-export ACLIC=${ACLIC-+O} # compiled with ACLiC (see Plot.pbs)
+export ACLIC=${ACLIC-+O} # compiled with ACLiC (see pbs/Plot.pbs)
 export ANA_MISALIGN_NSEED=${ANA_MISALIGN_NSEED-1} ANA_MISALIGN_MM=${ANA_MISALIGN_MM-1.0} # tracker misalignment on: ReconAngleAll refits every track with random plane offsets in its one pass (Misalign.h; the defaults of scans/misalign.sh), PErrorBudget reads it. -v ANA_MISALIGN_NSEED=0 turns it off
 
 zsh run_all.sh

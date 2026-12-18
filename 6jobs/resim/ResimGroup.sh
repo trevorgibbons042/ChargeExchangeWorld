@@ -1,6 +1,6 @@
 #!/bin/bash
 # Resim of the thickness scan in groups of 5 runs, three groups at a time (15 jobs). resim_order.txt has one line per run (thickness energy blocks, thin first, 25 GeV before 50 GeV, few blocks first).
-# Usage: bash ResimGroup.sh <group number>: submits the 5 runs of that group (lines 5G+1 to 5G+5 of resim_order.txt, Full.pbs with DEST), then a 1 cpu waiting job (ScanNext_g<G+3>)
+# Usage: bash ResimGroup.sh <group number>: submits the 5 runs of that group (lines 5G+1 to 5G+5 of resim_order.txt, pbs/Full.pbs with DEST), then a 1 cpu waiting job (ScanNext_g<G+3>)
 # that starts group G+3 when all 5 jobs of this group have ended (afterany). Start groups 0, 1 and 2 by hand (or from waiting jobs) to run three chains side by side.
 cd "$(dirname "$0")" || exit 1
 HERE=$PWD

@@ -10,7 +10,7 @@ for S in scan2trk scan4trk; do for t in 0.1 0.2 0.3 0.4 0.5 0.6 0.7 0.8; do for 
   else continue; fi
   [ -f $d/phi_miss_tracks.csv ] && continue
   while [ "$(qstat -u tgibbons | tail -n +6 | wc -l)" -ge 55 ]; do sleep 60; done
-  $R/6jobs/copy_macros.sh $d/ debug && cp dumps/run_dumpphimiss.sh $d/
-  qsub -N dq_${S#scan}_${t}_${E}_${b} -m n -l walltime=00:30:00 -q backfill -v RUN=$run,SCRIPT=run_dumpphimiss.sh Analysis.pbs > /dev/null && n=$((n+1))
+  $R/6jobs/chain/copy_macros.sh $d/ debug && cp dumps/run_dumpphimiss.sh $d/
+  qsub -N dq_${S#scan}_${t}_${E}_${b} -m n -l walltime=00:30:00 -q backfill -v RUN=$run,SCRIPT=run_dumpphimiss.sh pbs/Analysis.pbs > /dev/null && n=$((n+1))
 done; done; done; done
 echo "submitted $n"

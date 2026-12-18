@@ -9,15 +9,15 @@
 
 #PBS -m n
 
-# The whole analysis chain of one run folder (6jobs/run_all.sh): CutPlots events, ReconAngleAll, CalcAPandT, CutPlots count, then plot.sh.
+# The whole analysis chain of one run folder (6jobs/chain/run_all.sh): CutPlots events, ReconAngleAll, CalcAPandT, CutPlots count, then plot.sh.
 # Submit with -v RUN=<folder in build/root>. SCRIPT=run_norecon.sh (-v RUN=<run>,SCRIPT=run_norecon.sh) skips ReconAngleAll and reuses the cuts/cut_angles_all.root of an earlier run_all.sh.
 # The job copies the current macros into the run folder itself (the macros run from that copy).
 # BASE can be overridden to try it on another machine.
 BASE=${BASE:-/lcrc/project/eic/tgibbons/G4ChargeExchange}
 
 cd $BASE/build/root/$RUN || exit 1
-$BASE/6jobs/copy_macros.sh $BASE/build/root/$RUN/
-rsync -a $BASE/6jobs/run_all.sh $BASE/6jobs/run_norecon.sh $BASE/6jobs/plot.sh $BASE/6jobs/run_lib.sh $BASE/6jobs/preflight.sh $BASE/6jobs/to_png.sh $BASE/6jobs/tmva/run_tmva.sh $BASE/6jobs/tmva/run_tmva_cv.sh $BASE/6jobs/tmva/run_tmva_cv_drop.sh $BASE/6jobs/tmva/run_tmva_cv_opts.sh $BASE/6jobs/tmva/run_tmva_cv_theta.sh $BASE/build/root/$RUN/ # the scripts of the chain live in 6jobs/
+$BASE/6jobs/chain/copy_macros.sh $BASE/build/root/$RUN/
+rsync -a $BASE/6jobs/chain/run_all.sh $BASE/6jobs/chain/run_norecon.sh $BASE/6jobs/chain/plot.sh $BASE/6jobs/chain/run_lib.sh $BASE/6jobs/chain/preflight.sh $BASE/6jobs/chain/to_png.sh $BASE/6jobs/tmva/run_tmva.sh $BASE/6jobs/tmva/run_tmva_cv.sh $BASE/6jobs/tmva/run_tmva_cv_drop.sh $BASE/6jobs/tmva/run_tmva_cv_opts.sh $BASE/6jobs/tmva/run_tmva_cv_theta.sh $BASE/build/root/$RUN/ # the scripts of the chain live in 6jobs/
 
 module load root
 module load openblas/0.3.26-gcc-12.3.0 # libTMVA.so (run_tmva.sh) needs libopenblas.so.0, which the compute nodes do not have in /usr/lib64
@@ -25,7 +25,7 @@ export LD_LIBRARY_PATH=/lcrc/project/eic/tgibbons/xxhash-install/lib:$LD_LIBRARY
 export LD_LIBRARY_PATH=/lcrc/project/eic/tgibbons/gif-lib:$LD_LIBRARY_PATH
 
 export NCPUS=128 # the script and plot.sh split these between their steps and lanes (NThreads(), FitCore.h)
-export ACLIC=${ACLIC-+O} # compiled with ACLiC (see Plot.pbs). Submit with -v ACLIC= to run interpreted.
+export ACLIC=${ACLIC-+O} # compiled with ACLiC (see pbs/Plot.pbs). Submit with -v ACLIC= to run interpreted.
 
 echo Jobid: $PBS_JOBID
 echo Running on host `hostname`

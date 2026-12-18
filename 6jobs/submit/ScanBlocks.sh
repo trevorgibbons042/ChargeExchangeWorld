@@ -1,7 +1,7 @@
 #!/bin/bash
 # Block scan: one sim run per block count (1, 3, 5, 7, 9) and beam energy (25, 50, 137.5 GeV), the total CE thickness split evenly over the blocks.
 # Writes one macro per count into build/ from a template macro and submits each with submit/Run.sh.
-# COUNTS and ENERGIES (environment) replace the block counts and the energy:sigma list. FULL=1 submits each run as one Full.pbs job instead (the sim, then the whole analysis chain of 6jobs/run_all.sh).
+# COUNTS and ENERGIES (environment) replace the block counts and the energy:sigma list. FULL=1 submits each run as one pbs/Full.pbs job instead (the sim, then the whole analysis chain of 6jobs/chain/run_all.sh).
 # Usage: bash submit/ScanBlocks.sh <template macro in 3mac> <total thickness in m> [dz in m, default 0.025], e.g. bash submit/ScanBlocks.sh run_0.mac 0.4
 # EACH=1 (what submit/ScanBlocksEach.sh sets): the second argument is the thickness of every block, so the total grows with the count (n x thickness), and the folder is _<thickness>mEach.
 # Each macro is the template with /detector/nBlocks, /detector/CarbonThickness (total/n, or the block thickness with EACH=1) and /detector/dz set before /run/reinitializeGeometry,
@@ -54,7 +54,7 @@ for es in $ENERGIES; do
         ' "$TPL" > "../build/$mac"
         echo "$mac: $e GeV (sigma $esd), $n blocks x $t m${EACH:+ (total $(awk -v t="$t" -v n="$n" 'BEGIN{printf "%.6g", t*n}') m)}"
         if [ -n "$FULL" ]; then
-            # FULL=1: one job per run does the sim and then the whole analysis chain (Full.pbs)
+            # FULL=1: one job per run does the sim and then the whole analysis chain (pbs/Full.pbs)
             folder=$(awk '/^\/output\/folder /{print $2}' "$TPL")
             qsub -N "Full_${e}GeV_${n}block" $QSUBOPTS -v MAC="$mac",RUN="${folder}_${UNIT}/${e}GeV/${n}block"${DEST:+,DEST="$DEST"} ${FULLPBS:-Full.pbs}
         else

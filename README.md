@@ -50,8 +50,8 @@ The analysis runs inside the run folder. First copy the macros and the chain scr
 
 ```
 cd G4ChargeExchange
-6jobs/copy_macros.sh build/root/<run>/
-cp 6jobs/{run_all,run_norecon,plot,run_lib,preflight,to_png}.sh build/root/<run>/
+6jobs/chain/copy_macros.sh build/root/<run>/
+cp 6jobs/chain/{run_all,run_norecon,plot,run_lib,preflight,to_png}.sh build/root/<run>/
 cd build/root/<run>
 ```
 
@@ -86,7 +86,7 @@ The jobs in `6jobs/` run the simulation and the analysis chain on LCRC. Log in, 
 
 ```
 bash Run.sh run_0.mac                        # one simulation run
-qsub -v RUN=<run> Analysis.pbs               # the whole analysis chain on one node
+qsub -v RUN=<run> pbs/Analysis.pbs               # the whole analysis chain on one node
 ```
 
 `6jobs/README.md` lists every submit script, the one-step-at-a-time jobs, the scan scripts and their options. The subfolders `dumps/`, `move/`, `scans/` and `debug/` hold special-purpose jobs.
