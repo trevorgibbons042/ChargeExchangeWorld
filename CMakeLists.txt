@@ -17,9 +17,6 @@ file(GLOB sources ${PROJECT_SOURCE_DIR}/*.cc) #finds .cc
 file(GLOB sources ${PROJECT_SOURCE_DIR}/1cc/*.cc) # finds .cc in 1cc folder
 file(GLOB headers ${PROJECT_SOURCE_DIR}/2hh/*.hh) # finds .hh in 2hh folder
 
-file(GLOB MACRO_FILES ${PROJECT_SOURCE_DIR}/3mac/*.mac)
-file(COPY ${MACRO_FILES} DESTINATION ${CMAKE_BINARY_DIR}) #copies macros to build folder
-
 #executes the main cc, name of exe: sim.exe, name of cc: 1sim.cc
 add_executable(sim 1sim.cc ${sources} ${headers})
 target_include_directories(sim PRIVATE ${PROJECT_SOURCE_DIR}/2hh)

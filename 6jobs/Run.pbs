@@ -20,6 +20,7 @@ echo Running on nodes `cat $PBS_NODEFILE`
 
 # the macro comes from Run.sh (qsub -v MAC=<file in build/>); run_0.mac when submitted by hand
 MAC=${MAC:-run_0.mac}
+[ -f "$MAC" ] || cp "$(find /lcrc/project/eic/tgibbons/G4ChargeExchange/3mac -name "$MAC" | head -1)" "$MAC" || exit 1 # the macro is a template of 3mac when it is not in build/ yet (Run.sh copies it the same way)
 echo Macro: $MAC
 export G4FORCENUMBEROFTHREADS=128 # every macro runs on all 128 cpus of the node, whatever its /run/numberOfThreads says
 ./sim $MAC
