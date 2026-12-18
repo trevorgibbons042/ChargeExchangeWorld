@@ -1,0 +1,4 @@
+#batch run whose tracking printout gives every proton's vertex and end point, nothing is drawn. The figures are made from this log by make_figures.sh
+/control/execute ../3mac/world/newworld.mac
+/tracking/verbose 1
+/run/beamOn 100

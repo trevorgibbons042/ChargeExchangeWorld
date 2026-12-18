@@ -1,0 +1,41 @@
+/control/verbose 0
+/run/verbose 0
+/event/verbose 0
+/tracking/verbose 0
+
+/run/numberOfThreads 16
+/run/initialize
+/output/print false
+
+#Folder
+/output/folder eff95_test
+
+#Detector, 801x801 blocks and trackers like Physics_ap1_xs1_P1_phys_reconNew2, 4 blocks
+/detector/nBlocks 4
+#no extra tracker planes: 2 planes per block like Physics_ap1_xs1_P1_phys_reconNew2, the even planes cut (MaxTrackerHits = 2 * nBlocks) counts on it
+/detector/nAdditionalTrackers 0
+/detector/nCols_blocks 801
+/detector/nRows_blocks 801
+/detector/nCols_detector 101
+/detector/nRows_detector 101
+/run/reinitializeGeometry
+
+#Paritcle Position
+/randGun/randPAngle 1
+/randGun/randPos 1
+
+#Beam neutron kinetic energy and its Gaussian sigma, both in GeV
+/randGun/Energy 25
+/randGun/EnergySD 0.92
+
+#Polarization
+/Polarization/PPValue 0.7
+
+#Turn off the neutron quark exchange (charge exchange) inside FTF, neutronChargeExNP stays on
+/CE/noFTFNeutronCE true
+/stack/killExtras false
+
+#Physics, all on (default is charge exchange only)
+/CE/otherPhysics true
+
+/run/beamOn 200000

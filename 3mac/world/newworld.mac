@@ -1,0 +1,43 @@
+/control/verbose 0
+/run/verbose 0
+/event/verbose 0
+/tracking/verbose 0
+
+/run/numberOfThreads 1
+
+#simple world, 1 m cube with one 0.3 m CH2 analyzer in the middle, set before /run/initialize so the vis manager never sees a rebuilt world
+/detector/simpleWorld true
+/detector/TotalCarbonThickness 0
+/detector/CarbonThickness 0.1
+/run/initialize
+
+/output/print false
+/output/folder simpleCE_xs1000_ap1000/25GeV
+
+#pencil beam at the upstream edge of the world
+/randGun/randPAngle -1
+/randGun/randPos -1
+/randGun/startZ -0.45
+/randGun/Energy 25
+/randGun/EnergySD 0
+
+/Polarization/PPValue 1.0
+
+#only neutronChargeExNP (default), cross section and analyzing power x1000
+/CE/otherPhysics false
+/CE/NPCrossSectionFactor 100000
+/CE/APScale 1000
+
+#every CE proton gets the same CM scattering angle (rad), only phi differs
+/CE/fixedTheta 2.0
+
+#only charge exchange on hydrogen, so every proton has the same lab angle (carbon has a different p*)
+/CE/hydrogenOnly true
+
+#one beam neutron shows only its CE proton, the recoil neutron and recoil nucleus (B11, B12, B13) are killed
+/stack/killRecoils true
+
+/run/printProgress 100
+
+#GUI opens after this macro, type /run/beamOn 10 in the session
+#/run/beamOn 100000

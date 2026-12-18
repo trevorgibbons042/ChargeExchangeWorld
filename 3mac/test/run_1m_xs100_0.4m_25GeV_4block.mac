@@ -1,0 +1,48 @@
+/control/verbose 0
+/run/verbose 0
+/event/verbose 0
+/tracking/verbose 0
+
+/run/numberOfThreads 8
+/run/initialize
+/output/print false
+
+#Folder
+/output/folder newPhysics_801_1m_xs100_0.4m/25GeV/4block
+
+#Detector, 801x801 for astropix
+/detector/nCols_blocks 801
+/detector/nRows_blocks 801
+/detector/nCols_detector 801
+/detector/nRows_detector 801
+
+#4 blocks, 0.4 m of carbon in total (0.1 m each)
+/detector/nBlocks 4
+/detector/TotalCarbonThickness 0
+/detector/CarbonThickness 0.1
+/detector/dz 0.025
+/run/reinitializeGeometry
+
+#Paritcle Position
+/randGun/randPAngle 1
+/randGun/randPos 1
+
+#Beam neutron kinetic energy and its Gaussian sigma, both in GeV
+/randGun/Energy 25
+/randGun/EnergySD 0.92
+
+#Polarization
+/Polarization/PPValue 0.7
+
+#NP and AP scaling, the neutron proton charge exchange cross section 100 times
+/CE/NPCrossSectionFactor 100
+
+#Turn off the neutron quark exchange (charge exchange) inside FTF, neutronChargeExNP stays on
+/CE/noFTFNeutronCE true
+/stack/killExtras false
+
+/run/printProgress 100000
+#Physics, all on (default is charge exchange only)
+/CE/otherPhysics true
+
+/run/beamOn 1000000
