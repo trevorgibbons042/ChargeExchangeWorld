@@ -15,7 +15,7 @@ case "$MODE" in
 esac
 source ./submit_lib.sh
 mkdir -p "../build/root/$RUN/cuts"
-rsync -a --exclude __pycache__ --exclude '*_cpp.*' --exclude .DS_Store --exclude CLAUDE.md --exclude debug ../5rootMacros/ "../build/root/$RUN/" || exit 1 # the jobs run the run folder's copy of the macros
+./copy_macros.sh "../build/root/$RUN/" || exit 1 # the jobs run the run folder's copy of the macros
 rsync -a ../6jobs/run_all.sh ../6jobs/run_norecon.sh ../6jobs/plot.sh ../6jobs/run_lib.sh ../6jobs/preflight.sh ../6jobs/to_png.sh "../build/root/$RUN/" || exit 1 # the scripts of the chain live in 6jobs/
 
 # CutPlots events, Recon, Calc, CutPlots count and CutPlots run as one job on a whole node, one after the other (Plot.pbs)

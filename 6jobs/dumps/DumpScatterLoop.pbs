@@ -1,0 +1,23 @@
+#!/bin/bash -l
+#PBS -q backfill
+#PBS -A eic
+#PBS -N ScatLoop
+#PBS -l select=1:ncpus=128
+#PBS -l walltime=04:00:00
+#PBS -j oe
+#PBS -m n
+
+# DumpScatter.cpp (scatter_tracks.csv, the scattered counts in the log) for a list of run folders, one after the other in one job: one node for the whole list, not one per run (a job of its own per run waited in the queue longer than the dump takes).
+# The macro runs from 5rootMacros/ with the run folder as the working directory (it reads settings.csv and cuts/ of the folder), so no macros are copied into the runs.
+# Submit: qsub -v LIST=<file with one absolute run folder per line> DumpScatterLoop.pbs
+BASE=${BASE:-/lcrc/project/eic/tgibbons/G4ChargeExchange}
+module load root
+export LD_LIBRARY_PATH=/lcrc/project/eic/tgibbons/xxhash-install/lib:$LD_LIBRARY_PATH
+export ANA_NTHREADS=${NCPUS:-128}
+echo Jobid: $PBS_JOBID
+while read run; do
+    [ -n "$run" ] || continue
+    cd "$run" || { echo "no $run"; continue; }
+    rm -f scatter_tracks.csv
+    if ROOT_INCLUDE_PATH=$BASE/5rootMacros/hh root -l -b -q "$BASE/5rootMacros/studies/DumpScatter.cpp" > /tmp/dumploop_$$.log 2>&1 && [ -s scatter_tracks.csv ]; then echo "ok $run $(($(wc -l < scatter_tracks.csv) - 1)) tracks"; else echo "!!! failed $run"; tail -5 /tmp/dumploop_$$.log; rm -f scatter_tracks.csv; fi # the log goes to /tmp, not into the run folder
+done < "$LIST"

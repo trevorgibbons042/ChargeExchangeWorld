@@ -2,7 +2,7 @@
 # Block scan: one sim run per block count (1, 3, 5, 7, 9) and beam energy (25, 50, 137.5 GeV), the total CE thickness split evenly over the blocks.
 # Writes one macro per count into build/ from a template macro and submits each with Run.sh.
 # COUNTS and ENERGIES (environment) replace the block counts and the energy:sigma list. FULL=1 submits each run as one Full.pbs job instead (the sim, then the whole analysis chain of 6jobs/run_all.sh).
-# Usage: bash ScanBlocks.sh <template macro in build/> <total thickness in m> [dz in m, default 0.025], e.g. bash ScanBlocks.sh run_0.mac 0.4
+# Usage: bash ScanBlocks.sh <template macro in 3mac> <total thickness in m> [dz in m, default 0.025], e.g. bash ScanBlocks.sh run_0.mac 0.4
 # EACH=1 (what ScanBlocksEach.sh sets): the second argument is the thickness of every block, so the total grows with the count (n x thickness), and the folder is _<thickness>mEach.
 # Each macro is the template with /detector/nBlocks, /detector/CarbonThickness (total/n, or the block thickness with EACH=1) and /detector/dz set before /run/reinitializeGeometry,
 # /randGun/Energy and /randGun/EnergySD set to the beam energy and its sigma, and /output/folder continued with _<total>m/<E>GeV/<n>block, so the runs sit in build/root/<folder>_<total>m/<E>GeV/<n>block (analyse them all with ScanBlockAnalysis.sh). The analysis reads output0_t*.root, so every count is its own run and run folder.
@@ -11,11 +11,12 @@ VAL=$2
 DZ=${3:-0.025}
 if [ -n "$EACH" ]; then WHAT="thickness of each block m"; UNIT="${VAL}mEach"; else WHAT="total thickness m"; UNIT="${VAL}m"; fi
 UNIT="${UNIT}${TAG}" # TAG (environment) is appended to the folder name, e.g. TAG=_6trk, so runs that differ only in tracker count get their own folder
-[ -n "$TEMPLATE" ] && [ -n "$VAL" ] || { echo "usage: bash ScanBlocks${EACH:+Each}.sh <template macro in build/> <$WHAT> [dz m]"; exit 1; }
+[ -n "$TEMPLATE" ] && [ -n "$VAL" ] || { echo "usage: bash ScanBlocks${EACH:+Each}.sh <template macro in 3mac> <$WHAT> [dz m]"; exit 1; }
 cd "$(dirname "$0")" || exit 1
-[ -f "../build/$TEMPLATE" ] || { echo "no ../build/$TEMPLATE"; exit 1; }
-grep -q '^/run/reinitializeGeometry' "../build/$TEMPLATE" || { echo "$TEMPLATE has no /run/reinitializeGeometry line"; exit 1; }
-grep -q '^/output/folder ' "../build/$TEMPLATE" || { echo "$TEMPLATE has no /output/folder line"; exit 1; }
+TPL=$(find ../3mac -name "$TEMPLATE" | head -1); [ -n "$TPL" ] || TPL="../build/$TEMPLATE" # templates live in 3mac; a macro a script generated into build/ (Scan1B.sh) is also accepted
+[ -f "$TPL" ] || { echo "no template $TEMPLATE in 3mac or build"; exit 1; }
+grep -q '^/run/reinitializeGeometry' "$TPL" || { echo "$TEMPLATE has no /run/reinitializeGeometry line"; exit 1; }
+grep -q '^/output/folder ' "$TPL" || { echo "$TEMPLATE has no /output/folder line"; exit 1; }
 
 # ADDTRK (n:A list) sets /detector/nAdditionalTrackers per block count and EFF /detector/trackerEfficiency, both replace the template lines.
 COUNTS=${COUNTS:-1 3 5 7 9} # block counts; override from the environment, e.g. COUNTS="1 2 3 4 5 6 7 8 9 10 11"
@@ -50,11 +51,11 @@ for es in $ENERGIES; do
             /^\/run\/reinitializeGeometry/ { print "/detector/nBlocks " n; print "/detector/TotalCarbonThickness 0"; print "/detector/CarbonThickness " t; print "/detector/dz " dz; if (add != "") print "/detector/nAdditionalTrackers " add; if (eff != "") print "/detector/trackerEfficiency " eff; print "/randGun/Energy " e; print "/randGun/EnergySD " esd }
             /^\/output\/folder / { print $0 suffix; next }
             { print }
-        ' "../build/$TEMPLATE" > "../build/$mac"
+        ' "$TPL" > "../build/$mac"
         echo "$mac: $e GeV (sigma $esd), $n blocks x $t m${EACH:+ (total $(awk -v t="$t" -v n="$n" 'BEGIN{printf "%.6g", t*n}') m)}"
         if [ -n "$FULL" ]; then
             # FULL=1: one job per run does the sim and then the whole analysis chain (Full.pbs)
-            folder=$(awk '/^\/output\/folder /{print $2}' "../build/$TEMPLATE")
+            folder=$(awk '/^\/output\/folder /{print $2}' "$TPL")
             qsub -N "Full_${e}GeV_${n}block" $QSUBOPTS -v MAC="$mac",RUN="${folder}_${UNIT}/${e}GeV/${n}block"${DEST:+,DEST="$DEST"} ${FULLPBS:-Full.pbs}
         else
             bash Run.sh "$mac"

@@ -18,3 +18,4 @@ CUTS.md
 *.root
 build/*.mac
 .pipeline/
+6jobs/move/move_lists/

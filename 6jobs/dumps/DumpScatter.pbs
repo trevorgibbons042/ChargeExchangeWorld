@@ -1,0 +1,15 @@
+#!/bin/bash -l
+#PBS -q backfill
+#PBS -A eic
+#PBS -N DumpScatter
+#PBS -l select=1:ncpus=128
+#PBS -l walltime=02:00:00
+#PBS -j oe
+#PBS -m n
+# DumpScatter.cpp (scatter_tracks.csv and the scattered counts) in one run folder. Submit: qsub -v RUN=<absolute run folder> DumpScatter.pbs
+BASE=${BASE:-/lcrc/project/eic/tgibbons/G4ChargeExchange}
+module load root
+export LD_LIBRARY_PATH=/lcrc/project/eic/tgibbons/xxhash-install/lib:$LD_LIBRARY_PATH
+export ANA_NTHREADS=${NCPUS:-128}
+echo Jobid: $PBS_JOBID; echo Run: $RUN
+cd "$RUN" && ROOT_INCLUDE_PATH=$BASE/5rootMacros/hh root -l -b -q "$BASE/5rootMacros/studies/DumpScatter.cpp"

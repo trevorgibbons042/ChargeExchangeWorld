@@ -4,7 +4,7 @@
 # so no more than 12 jobs and one waiting job exist at a time (LCRC allows about 70).
 # Usage: bash ScanThickness.sh 0.1 0.2 0.3 ... 1.1   (the first thickness now, the others one after the other)
 # Extra trackers per block count: 12 planes on 1 to 4 and 6 blocks, 10 on 5 (2 n planes of the stack + nAdditionalTrackers per gap, FitCore.h StackZ).
-# Environment: TEMPLATE (macro in build/, default run_100m.mac), DEST (default /lcrc/group/eic/data/NPol/0.00000_Trevor), ENERGIES, COUNTS, ADDTRK override the defaults. PREV is set by the waiting job to the
+# Environment: TEMPLATE (macro in 3mac, default run_100m.mac), DEST (default /lcrc/group/eic/data/NPol/0.00000_Trevor), ENERGIES, COUNTS, ADDTRK override the defaults. PREV is set by the waiting job to the
 # batch before: its 12 moved runs are checked first (plots/11_errorBudget/P_result.csv at DEST) and the missing ones are printed.
 cd "$(dirname "$0")" || exit 1
 SCAN_DIR=$PWD
@@ -15,7 +15,8 @@ export DEST=${DEST:-/lcrc/group/eic/data/NPol/0.00000_Trevor}
 export COUNTS=${COUNTS:-1 2 3 4 5 6}
 export ENERGIES=${ENERGIES:-25:0.92 50:1.8}
 export ADDTRK=${ADDTRK:-1:10 2:4 3:2 4:1 5:0 6:0}
-FOLDER=$(awk '/^\/output\/folder /{print $2}' "../build/$TEMPLATE")
+TPL=$(find ../3mac -name "$TEMPLATE" | head -1); [ -n "$TPL" ] || TPL="../build/$TEMPLATE" # templates live in 3mac; a macro a script generated into build/ (Scan1B.sh) is also accepted
+FOLDER=$(awk '/^\/output\/folder /{print $2}' "$TPL")
 
 if [ -n "$PREV" ]; then
     missing=0

@@ -1,9 +1,0 @@
-#!/bin/bash -l
-#PBS -q backfill
-#PBS -A eic
-#PBS -N MoveToNPol
-#PBS -l select=1:ncpus=2
-#PBS -l walltime=12:00:00
-#PBS -j oe
-# One mover of SubmitMoveNPol.sh. qsub -v LISTFILE=<list>,RESUME="<half copied folders>" -o <log> MoveToNPol.pbs
-bash /lcrc/project/eic/tgibbons/G4ChargeExchange/6jobs/MoveToNPol.sh "$LISTFILE"

@@ -13,7 +13,7 @@ export QSUBOPTS="-m n" # no mail for each of the 20 jobs
 for es in 25:0.92 50:1.8; do
     for ((i = 0; i < NSUB; i++)); do
         mac="run_1b_s${i}.mac"
-        sed "s#^/output/folder .*#/output/folder newPhysics_801_1b_s${i}#" ../build/run_100m.mac > "../build/$mac" || exit 1
+        sed "s#^/output/folder .*#/output/folder newPhysics_801_1b_s${i}#" ../3mac/run/run_100m.mac > "../build/$mac" || exit 1
         # run_100m.mac already ends in /run/beamOn 100000000
         FULL=1 ENERGIES="$es" bash ScanBlocks.sh "$mac" "$THICK" || { echo "!!! submit failed for $es s$i"; exit 1; }
     done

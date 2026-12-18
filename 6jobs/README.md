@@ -5,6 +5,11 @@ PBS scripts for the simulation and the analysis chain. Queue `backfill`, account
 ```
 cd /lcrc/project/eic/tgibbons/G4ChargeExchange/6jobs
 ```
+Folders. The chain (Full*, Analysis, Plot, Run, Submit*, ScanBlocks, ScanThickness, run_*, plot, copy_macros) stays here and runs from this folder.
+- `dumps/` per-track dump jobs (DumpPhiMiss, DumpScatter), `submit_dumps.sh`, hit checks. Submit from here, for example `bash dumps/submit_dumps.sh`.
+- `move/` moving finished runs to `/lcrc/group/eic/data/NPol/0.00000_Trevor` (`bash move/SubmitMoveNPol.sh`, lists in `move/move_lists/`).
+- `scans/` one-off studies and their lanes (span and tube scans, misalignment, error budget chunks, F11 on 1B runs).
+- `debug/` tube debug jobs. Macro templates are in `3mac/`, scan output in `0.00000_Trevor/cut_scans/`.
 
 `<run>` is a folder name inside `build/root`, for example `Physics_801`.
 

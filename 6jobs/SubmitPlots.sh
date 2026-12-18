@@ -34,7 +34,7 @@ if [ -n "$TARGET" ]; then
     rm -rf "../build/root/$RUN/plots/$TARGET" || exit 1 # the old plots go, so nothing stale stays beside the new ones
 fi
 
-rsync -a --exclude __pycache__ --exclude '*_cpp.*' --exclude .DS_Store --exclude CLAUDE.md --exclude debug ../5rootMacros/ "../build/root/$RUN/" || exit 1 # the jobs run the run folder's copy of the macros
+./copy_macros.sh "../build/root/$RUN/" || exit 1 # the jobs run the run folder's copy of the macros
 rsync -a ../6jobs/run_all.sh ../6jobs/run_norecon.sh ../6jobs/plot.sh ../6jobs/run_lib.sh ../6jobs/preflight.sh ../6jobs/to_png.sh "../build/root/$RUN/" || exit 1 # the scripts of the chain live in 6jobs/
 # a run from the start (no folder, no first job or CutPlots) rebuilds every plot: the old plots/ and the Plot3D logs go first, so nothing of an older macro version stays beside the new files. cuts/ stays.
 if [ -z "$TARGET" ] && [ -n "$WIPE" ]; then
