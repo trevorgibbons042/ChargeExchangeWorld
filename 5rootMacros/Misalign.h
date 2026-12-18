@@ -40,11 +40,12 @@ static Config ReadConfig(){
     return c;
 }
 
-// one offset vector (mm) per seed (index 1..nSeed) and plane, 3 numbers each; the z number is multiplied by zScale
-static std::vector<std::vector<double>> MakeOffsets(int nSeed, double offsetMm, std::size_t nPl, double zScale = 1.0){
+// one offset vector (mm) per seed (index 1..nSeed) and plane, 3 numbers each; the z number is multiplied by zScale.
+// salt (default 0 = the tracker planes) changes the draws: the carbon blocks use their own salt, so a block offset is not the offset of the plane with the same index. The same offsetMm and zScale apply to the blocks.
+static std::vector<std::vector<double>> MakeOffsets(int nSeed, double offsetMm, std::size_t nPl, double zScale = 1.0, unsigned salt = 0){
     std::vector<std::vector<double>> off(nSeed + 1, std::vector<double>(3 * nPl, 0.0));
     for (int s = 1; s <= nSeed; s++) for (std::size_t k = 0; k < nPl; k++) {
-        TRandom3 rng(7919u * (unsigned)s + 104729u * (unsigned)(k + 1) + 12345u);
+        TRandom3 rng(7919u * (unsigned)s + 104729u * (unsigned)(k + 1) + 12345u + salt);
         const double c = 2.0 * rng.Rndm() - 1.0, ph = 2.0 * M_PI * rng.Rndm(), sn = std::sqrt(std::max(0.0, 1.0 - c * c));
         off[s][3 * k] = offsetMm * sn * std::cos(ph); off[s][3 * k + 1] = offsetMm * sn * std::sin(ph); off[s][3 * k + 2] = offsetMm * c * zScale;
     }

@@ -59,7 +59,7 @@ def main():
             continue
         n, p, stat, syst = cumulative(rows)
         tot = np.hypot(stat, syst)
-        title = f"{energy} GeV, 0.5 m, 4 CE blocks, {label} (6_megaCut)"
+        title = f"{energy} GeV, 0.5 m, 4 CE blocks, {label} (8_megaCutTube)"
         with open(os.path.join(out, f"P_vs_events_{energy}GeV{sfx}.csv"), "w") as f:
             f.write("events,P,sigma_stat,delta_syst,sigma_total\n")
             for row in zip(n, p, stat, syst, tot):

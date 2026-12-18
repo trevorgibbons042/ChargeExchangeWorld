@@ -18,6 +18,6 @@ None. `ReconAngleAll.cpp` keeps every track `SeedExtend` finds (`SeedExtend.h`) 
 
 None. No plot, entry list or column applies a residual cut. `resDRms` (RMS distance of the block hits to the fitted line, mm) stays a branch.
 
-## KE cut (F9_PlotReconNew.cpp, the `2_KECUT80` and `6_megaCut` folders)
+## KE cut (F9_PlotReconNew.cpp, the `2_KECUT80`, `7_megaCutClean` and `8_megaCutTube` folders)
 
 - The smeared total ZDC KE of the event (`zdcKEAllD`, ReconAngleAll.cpp: `zdcKEAll`, the KE of every particle at the ZDC entry, charged and neutral, smeared once with `/zdc/resStochastic` and `/zdc/resConstant`) above 80% of the beam KE. It is a whole-event cut: an event below it is dropped with all its particles. The folder titles name it.
