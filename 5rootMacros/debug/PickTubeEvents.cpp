@@ -12,13 +12,11 @@
 #include "../FitCore.h"
 #include "../TreeColumns.h"
 
-// Picks events for PlotTubeDebug.cpp by how far the block angle of their CE recon track is from the physics list angle (the CE truth).
-// Run in a run folder, with 5rootMacros/ copied in (debug/ included): root -l -b -q 'debug/PickTubeEvents.cpp'
-// Sample: the CE recon tracks (evClass 0) of 8_megaCutTube (KE 90%, theta 0 to 1 degree, no other hit on the track's own planes, at least 4 planes, tube radius at most kMegaTubeMax), the megacut as it is, no extra hit minimum.
-// Miss: theta miss (degrees) and phi miss (degrees, wrapped to +-180), block minus physics list, as delta_angles.pdf of PErrorBudget.cpp.
-// close: both misses small (|theta miss| < 0.003 deg and |phi miss| < 2 deg), far: |theta miss| > 0.03 deg or |phi miss| > 30 deg. The picks are the 25% and 75% positions of each list sorted by event number, so the same run gives the same events.
-// Writes tube_picks.txt, the event numbers: 2 close, 2 far, then 2 close and 2 far among the crowded events (the shell reads it), tube_picks_names.txt with the class of each, and prints the misses of every pick.
-// Crowded: at least 3 charged particles of the event entered a tracker (nChargedParticle counts the CE proton too), so there are other particles in the event.
+// Picks CE events of 8_megaCutTube for PlotTubeDebug.cpp by block vs physics list miss
+// Run: root -l -b -q 'debug/PickTubeEvents.cpp'
+// close: |dtheta| < 0.003 and |dphi| < 2 deg; far: |dtheta| > 0.03 or |dphi| > 30 deg
+// Writes tube_picks.txt (2 close, 2 far, 2+2 crowded) and tube_picks_names.txt
+// crowded: 3+ charged particles entered a tracker
 void PickTubeEvents(){
     const auto s = ReadSettings();
     const double beamKE = s.at("BeamKE");
@@ -36,7 +34,7 @@ void PickTubeEvents(){
     const auto a = Columns(t, {"fEvent", "phiRelND * 180 / TMath::Pi()", "thetaRelND * 180 / TMath::Pi()", "nHits", "nChargedParticle"}, filter);
     const auto wrap = [](double d){d = std::fmod(d, 360.0); if (d > 180) d -= 360; if (d < -180) d += 360; return d;};
     struct Pick {long long ev; double dth, dph; int hits, nCharged;};
-    std::vector<Pick> close, far, closeX, farX; // X: crowded events, at least kCrowded charged particles entered a tracker (the CE proton and at least 2 others)
+    std::vector<Pick> close, far, closeX, farX; // X: crowded events (kCrowded+ charged particles in a tracker)
     constexpr int kCrowded = 3;
     for (size_t i = 0; i < a[0].size(); i++){
         const auto it = phys.find((long long)a[0][i]);
@@ -50,7 +48,7 @@ void PickTubeEvents(){
     for (auto* v : {&close, &far, &closeX, &farX}) std::sort(v->begin(), v->end(), byEvent);
     printf(">>> PickTubeEvents: %zu CE recon tracks in the sample, %zu close (%zu crowded), %zu far (%zu crowded)\n", a[0].size(), close.size(), closeX.size(), far.size(), farX.size());
     if (close.size() < 4 || far.size() < 4){Error("PickTubeEvents", "too few tracks in a class"); return;}
-    // 2 each of close, far, close crowded, far crowded (a crowded class with fewer than 4 tracks gives what it has); tube_picks.txt has the event numbers, tube_picks_names.txt "<class> <event>"
+    // 2 of each class (fewer if a crowded class has under 4 tracks)
     FILE* f = fopen("tube_picks.txt", "w"); FILE* fn = fopen("tube_picks_names.txt", "w");
     const struct {const char* name; const std::vector<Pick>* v;} classes[] = {{"close", &close}, {"far", &far}, {"closeCrowded", &closeX}, {"farCrowded", &farX}};
     for (const auto& c : classes){

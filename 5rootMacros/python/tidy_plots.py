@@ -1,11 +1,7 @@
 #!/usr/bin/env python3
-"""Tidies plots/ after the plot macros ran (called last by plot.sh; the macros read and append to their csv files while they run).
+"""Tidies plots/ after the plot macros (called last by plot.sh).
 
-1. Cut folders (ke_cut_*) side by side in one area: their csv files with the same name and header become one csv in the area's
-   csv/ folder, with a first column "cut" naming the folder (ke_cut_80/1_apCE/stats.csv -> <area>/csv/1_apCE_stats.csv, cut = ke_cut_80).
-2. Any other folder holding more than one csv file gets them moved into its own csv/ subfolder (folders already named *csv stay).
-3. A folder holding a single item (a plot or a folder) is removed and the item moves up into its parent, named <folder>_<item>
-   (a csv/ folder with one file: the file keeps its name).
+Merges ke_cut_* csv files, moves extra csv files into csv/, flattens single-item folders.
 """
 import csv
 import os
@@ -25,6 +21,31 @@ def csv_files(top):
                 yield "/".join(p for p in rel.split(os.sep) if p != "csv"), os.path.join(d, f)
 
 
+def read_tables(members):
+    """(cut, rows) of every non empty csv in members, a list of (cut, path)."""
+    tables = []
+    for cut, path in members:
+        with open(path, newline="") as f:
+            rows = list(csv.reader(f))
+        if rows:
+            tables.append((cut, rows))
+    return tables
+
+
+def write_merged(out, tables):
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    with open(out, "w", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["cut"] + list(tables[0][1][0]))
+        for cut, rows in tables:
+            for r in rows[1:]:
+                w.writerow([cut] + r)
+
+
+def deepest_first(top):
+    return sorted(os.walk(top), key=lambda x: -x[0].count(os.sep))
+
+
 def merge_cut_folders(area):
     cuts = sorted(c for c in os.listdir(area) if CUT_DIR.match(c) and os.path.isdir(os.path.join(area, c)))
     if len(cuts) < 2:
@@ -34,30 +55,19 @@ def merge_cut_folders(area):
         for rel, path in csv_files(os.path.join(area, cut)):
             groups.setdefault(rel, []).append((cut, path))
     for rel, members in groups.items():
-        tables = []
-        for cut, path in members:
-            with open(path, newline="") as f:
-                rows = list(csv.reader(f))
-            if rows:
-                tables.append((cut, rows))
+        tables = read_tables(members)
         headers = {tuple(rows[0]) for _, rows in tables}
         if len(headers) != 1:
             continue  # different tables under one name: leave them where they are
-        # numbers dropped from the path parts (1_theta/stats.csv -> theta_stats.csv): one number per folder, and the csv/ folder has no order
+        # numbers dropped from path parts (1_theta/stats.csv -> theta_stats.csv)
         out = os.path.join(area, "csv", "_".join(re.sub(r"^\d+_", "", p) for p in rel.split("/")))
-        os.makedirs(os.path.dirname(out), exist_ok=True)
-        with open(out, "w", newline="") as f:
-            w = csv.writer(f)
-            w.writerow(["cut"] + list(tables[0][1][0]))
-            for cut, rows in tables:
-                for r in rows[1:]:
-                    w.writerow([cut] + r)
+        write_merged(out, tables)
         for _, path in members:
             os.remove(path)
 
 
 def remove_empty(top):
-    for d, _, _ in sorted(os.walk(top), key=lambda x: -x[0].count(os.sep)):
+    for d, _, _ in deepest_first(top):
         if d != top and not os.listdir(d):
             os.rmdir(d)
 
@@ -77,7 +87,7 @@ def lift_single_items(top):
     changed = True
     while changed:
         changed = False
-        for d, dirs, files in sorted(os.walk(top), key=lambda x: -x[0].count(os.sep)):
+        for d, _, _ in deepest_first(top):
             if d == top or not os.path.isdir(d):
                 continue
             items = os.listdir(d)
@@ -94,7 +104,7 @@ def lift_single_items(top):
 
 
 def main(top):
-    for d, dirs, _ in os.walk(top):
+    for d, _, _ in os.walk(top):
         merge_cut_folders(d)
     remove_empty(top)
     gather_loose_csv(top)

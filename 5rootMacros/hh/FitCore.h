@@ -37,29 +37,21 @@
 #include <TROOT.h>
 #include <TColor.h>
 
-// There is no residual cut on any plot, entry list or column. AnglesRaw keeps every fitted proton and the Angles view selects all of them (CutFiles.h).
-// resDRms (RMS transverse distance of the track's hits to its fitted line, detector block position, mm) stays a branch of AnglesRaw (ReconAngleAll.cpp), so it can be plotted.
+// resDRms (mm) stays a branch of AnglesRaw so it can be plotted; no residual cut anywhere
 
-// Color blind friendly colors (Okabe and Ito), the same three in every plot of the analysis:
-//   CbCE()      CE recon protons                  vermillion   (213, 94, 0)
-//   CbProton()  all recon protons                 blue         (0, 114, 178)
-//   CbAll()     all recon charged particles       bluish green (0, 158, 115)
-// They stand in for ROOT's kRed, kBlue and kGreen + 2. Functions with a function-local static, not globals: a namespace-scope global with a runtime initializer
-// fails on the cluster (5rootMacros/CLAUDE.md, Failed to materialize symbols).
+// Okabe-Ito color blind friendly colors: CE vermillion, all protons blue, all charged bluish green
+// Functions, not globals: runtime-initialized globals fail on LCRC (Failed to materialize symbols)
 inline int CbCE(){static const int c = TColor::GetColor(213, 94, 0); return c;}
 inline int CbProton(){static const int c = TColor::GetColor(0, 114, 178); return c;}
 inline int CbAll(){static const int c = TColor::GetColor(0, 158, 115); return c;}
 
-// Every plotting macro includes this header: plain (not bold) Helvetica for every title, label, stats box, legend and text box.
-// A function, not a global with a lambda initializer: ACLiC cannot load a macro with a runtime-initialized global on LCRC (Failed to materialize symbols).
-// NThreads() calls it, and every macro calls NThreads() at its start.
+// Plain Helvetica everywhere; a function, not a global initializer (ACLiC fails on LCRC)
 inline void PlainFonts(){
     gStyle->SetTextFont(42); gStyle->SetStatFont(42); gStyle->SetLegendFont(42);
     gStyle->SetTitleFont(42, "XYZ"); gStyle->SetLabelFont(42, "XYZ"); gStyle->SetTitleFont(42, ""); // "": the pad title
 }
 
-// Beam of the run: the mean momentum and kinetic energy the generator (5generator.cc) wrote to settings.csv (BeamMomentum, BeamKE, MeV), set by /randGun/Energy
-// and /randGun/EnergySD. Without settings.csv or the keys (an older run) the old beam of 25 GeV/c, which is a KE of sqrt(p^2 + m^2) - m = 24078 MeV, not 25 GeV.
+// Beam mean p and KE (MeV) from settings.csv; older runs default to 25 GeV/c (KE 24078 MeV)
 inline const std::map<std::string, double>& ReadSettings(const std::string& path); // defined below, its default path is added there
 static const double kNeutronMass = 939.565;   // MeV
 inline double BeamSetting(const char* name, double fallback){
@@ -75,16 +67,12 @@ static const double kBeamMomentum = BeamSetting("BeamMomentum", 25000.0); // MeV
 static const double kBeamKE = BeamSetting("BeamKE", std::sqrt(25000.0 * 25000.0 + kNeutronMass * kNeutronMass) - kNeutronMass); // MeV
 static const double kBeamMomentumSD = BeamSetting("BeamMomentumSD", 0.0); // MeV/c, the spread of the beam momentum (/randGun/EnergySD), 0 without one
 
-// Axis limits that follow the beam; the fixed values of the first runs were made for the 25 GeV/c beam. KeAxisMax: 1.2 x the beam KE rounded up to 5 GeV (30000 MeV at 25 GeV/c).
-// Theta at a given t goes as 1 / p, so the theta axes and theta windows scale by ThetaScale (2.3 deg at 25 GeV/c). t itself does not scale with p: the t axes stay fixed.
+// Axis limits scale with the beam (theta ~ 1/p); t axes stay fixed
 inline double KeAxisMax(){return std::ceil(1.2 * kBeamKE / 5000.0 - 1e-9) * 5000.0;} // MeV
 inline double ThetaScale(){return 25000.0 / kBeamMomentum;}
 inline double ThetaAxisMax(){return 2.3 * ThetaScale();} // deg
 
-// The beam mean momentum uncertainty (the mean p is only known to +-sdP, the width of the beam) as relative errors, the same for every event: all tracks move together, the spread within the beam averages out. t =(p sin(theta))^2 gives sigma_t / t = 2 sigma_p / p. A_P is -kAPA (1 - exp(-kAPk p)) p sin(theta) (APFromT), so
-// A_max and A_min are A at p + sdP and p - sdP and the error is (A_max - A_min) / (2 A), the theta cancels. P is the fit amplitude over A, so P carries the same fraction as A (PFit, AddAErrToP).
-// Only the statistics term of A_eff is a sigma (std / sqrt(n)); the beam, model coefficient and est neutron range terms are all half the A_max to A_min span.
-// pBeam, sdP in MeV/c; kAPk is per GeV in the model.
+// Beam p uncertainty +-sdP as relative errors, fully correlated over events (MeV/c; model k per GeV)
 static const double kAPA = 0.7079, kAPk = 0.3860;
 inline double BeamTFrac(double pBeam, double sdP){return pBeam > 0 ? 2 * sdP / pBeam : 0;}
 inline double BeamAFrac(double pBeam, double sdP){
@@ -96,9 +84,7 @@ inline double BeamAFrac(double pBeam, double sdP){
 static const double kBeamTFrac = BeamTFrac(kBeamMomentum, kBeamMomentumSD);
 static const double kBeamAFrac = BeamAFrac(kBeamMomentum, kBeamMomentumSD);
 
-// Errors of the fitted model coefficients (the real-world saturating-exponential fit of the raw analyzing power: A = 0.7079 +- 0.0303 GeV^-1, k = 0.3860 +- 0.0523 (GeV/c)^-1). Every proton of a run has
-// the same beam p, so theta cancels as in BeamAFrac: A_eff goes as A (1 - e^(-k p)), p in GeV/c. A_max and A_min are A_eff for the coefficients at the two ends of their errors (A + sA, k + sk and
-// A - sA, k - sk, the largest and smallest |AP|); the error is half their difference, relative to A_eff: (A_max - A_min) / (2 A_eff). The A-k covariance of the fit is not known, so the ends are the extremes.
+// Relative A_eff error from the model coefficient errors (A, k at both extremes, covariance unknown)
 static const double kAPAErr = 0.0303, kAPkErr = 0.0523;
 inline double ModelAFrac(double pBeam){
     if (pBeam <= 0) return 0;
@@ -108,40 +94,37 @@ inline double ModelAFrac(double pBeam){
 }
 static const double kModelAFrac = ModelAFrac(kBeamMomentum);
 
-// Transverse-only t in GeV^2: (p_n sin(theta))^2, theta = proton lab polar angle (rad), p_n = lab beam momentum
-// (MeV). The full invariant also has an energy term, which the measured final KE (after energy loss) overwhelms.
+// Transverse t = (p_n sin(theta))^2 in GeV^2; theta rad, p_n in MeV
 inline double TFromAngle(double pn, double theta){
     const double pT = pn * std::sin(theta) / 1000.0;
     return pT * pT;
 }
 
-// Same formula as the model (G4ChargeExchange.cc, per GeV there), including its minus sign. pbeam in MeV, t in GeV^2.
-// AP times apScale (the sim's /CE/APScale), clamped to -1.0 at the low end like the model.
+// Same AP formula and sign as G4ChargeExchange.cc; pbeam MeV, t GeV^2, clamped at -1
 inline double APFromT(double pbeam, double t, double apScale){
     return std::max(-1.0, apScale * -kAPA * (1 - std::exp(-kAPk * pbeam / 1000.0)) * std::sqrt(std::max(t, 0.0)));
 }
 
-// The A_eff equation as the plots print it (TLatex), so every plot that quotes an A_eff writes the same definition.
+// A_eff definition printed on plots (TLatex)
 inline const char* AEffEq(){return "A_{avg}";}
 
-// AP at the own theta of a proton (thetaDeg, its lab polar angle, no theta bins): the term AP(theta_i) of A_eff = sum_i N_i AP(theta_i) / N0 of the P fits,
-// N(phi) = N0 (1 + P A_eff cos(phi)). Add it per proton to an AMean: Mean() is A_eff over the protons of the fit, N0 = their number.
+// AP at a proton's own theta (deg): A_eff = mean of these over the protons of the fit
 inline double AEffOfTheta(double thetaDeg, double apScale){
     return APFromT(kBeamMomentum, TFromAngle(kBeamMomentum, thetaDeg * TMath::Pi() / 180), apScale);
 }
 
-// A_eff at a recon theta (deg) and at the ends of its two est neutron theta ranges (deg; the centre value where a range is missing); r1, r2 say a range exists. One row of F9_PlotReconNew.cpp and PErrorBudget.cpp.
+// A_eff at recon theta (deg) and its two est neutron range ends; r1, r2: range exists
 struct AEffIn {double a, a1lo, a1hi, a2lo, a2hi; bool r1, r2;};
 inline AEffIn AEffInOf(double thDeg, double th1Min, double th1Max, double th2Min, double th2Max, double apScale){
     const double a = AEffOfTheta(thDeg, apScale);
     const bool r1 = std::isfinite(th1Min) && std::isfinite(th1Max), r2 = std::isfinite(th2Min) && std::isfinite(th2Max);
-    return AEffIn{a, r1 ? AEffOfTheta(th1Min, apScale) : a, r1 ? AEffOfTheta(th1Max, apScale) : a, r2 ? AEffOfTheta(th2Min, apScale) : a, r2 ? AEffOfTheta(th2Max, apScale) : a, r1, r2};
+    const auto end = [&](bool has, double th){return has ? AEffOfTheta(th, apScale) : a;};
+    return AEffIn{a, end(r1, th1Min), end(r1, th1Max), end(r2, th2Min), end(r2, th2Max), r1, r2};
 }
 
-// Run settings the sim wrote to settings.csv (a row of names, a row of values), as name -> value (.at("APScale"), ...).
-// Throws if the file is missing or the two rows do not match.
+// settings.csv as name -> value; throws if missing or malformed
 inline const std::map<std::string, double>& ReadSettings(const std::string& path = "settings.csv"){
-    // memoised by path and mtime+size (called per plot): returns a reference to the memo entry, valid until the same path is read again after settings.csv changed (map nodes never move)
+    // memoised by path and mtime+size; reference valid until settings.csv changes
     static std::map<std::string, std::pair<std::pair<long long, long long>, std::map<std::string, double>>> memo;
     struct stat st;
     const bool haveStat = (::stat(path.c_str(), &st) == 0);
@@ -167,10 +150,10 @@ inline const std::map<std::string, double>& ReadSettings(const std::string& path
     return entry.second;
 }
 
-// One row of a scan_stats.csv (F9_PlotReconNew.cpp writes it, F10_BDTCuts.cpp plots it, F9 picks the best BDT cut from it).
+// One row of scan_stats.csv
 struct CutRow {double totN = 0, meanA = 0, cut = 0, ppv = 0, sAll = 0, bAll = 0, nS = 0, nB = 0, nFitMix = 0, pMix = 0, eMix = 0, nFitAll = 0, pAll = 0, eAll = 0, nFitCE = 0, pCE = 0, eCE = 0;};
 
-// the columns of scan_stats.csv (F9_PlotReconNew.cpp): nBlocks,TotalNeutrons,PPValue,nCETrue,sAll,bAll,nS,nB,meanA,nFitCEMix,pCEMix,errCEMix,nFitAll,pAll,errAll,nFitCE,pCE,errCE
+// columns: nBlocks,TotalNeutrons,PPValue,nCETrue,sAll,bAll,nS,nB,meanA,nFitCEMix,pCEMix,errCEMix,nFitAll,pAll,errAll,nFitCE,pCE,errCE
 inline bool ReadCutRow(const std::string& file, CutRow& r){
     std::ifstream in(file);
     std::string head, line;
@@ -179,35 +162,27 @@ inline bool ReadCutRow(const std::string& file, CutRow& r){
     std::stringstream ss(line);
     std::string tok;
     while (std::getline(ss, tok, ',')) v.push_back(std::atof(tok.c_str()));
-    if (v.size() < 15) return false;
-    r.totN = v[1]; r.meanA = v[8]; r.ppv = v[2]; r.sAll = v[4]; r.bAll = v[5]; r.nS = v[6]; r.nB = v[7];
+    if (v.size() < 21) return false; // fewer: csv of an older F9_PlotReconNew.cpp
+    r.totN = v[1]; r.ppv = v[2]; r.bAll = v[5]; r.nB = v[7];
     r.nFitMix = v[9]; r.pMix = v[10]; r.eMix = v[11]; r.nFitAll = v[12]; r.pAll = v[13]; r.eAll = v[14];
-    if (v.size() >= 18){r.nFitCE = v[15]; r.pCE = v[16]; r.eCE = v[17];}
-    if (v.size() >= 21){r.sAll = v[18]; r.nS = v[19]; r.meanA = v[20];} // the signal of these plots is the CE only tracks (evClass 0): sAll, nS and meanA hold their values, not those of CE + CE mix
-    else return false; // csv of an older F9_PlotReconNew.cpp
+    r.nFitCE = v[15]; r.pCE = v[16]; r.eCE = v[17];
+    r.sAll = v[18]; r.nS = v[19]; r.meanA = v[20]; // signal here is CE only tracks (evClass 0): sAll, nS, meanA hold those values
     return true;
 }
 
-
-// zlib level 6 like the sim output (7run.cc) on a Snapshot's RSnapshotOptions; the algorithm member is ROOT::ECompressionAlgorithm on ROOT 6.32 (LCRC) and an int on 6.38 (Mac), so the value is cast to whatever the member is.
+// zlib 6; the algorithm member type differs between ROOT 6.32 (LCRC) and 6.38 (Mac)
 template <class Options> void SetZlib6(Options& o){o.fCompressionAlgorithm = static_cast<decltype(o.fCompressionAlgorithm)>(ROOT::RCompressionSetting::EAlgorithm::kZLIB); o.fCompressionLevel = 6;}
-// EvenHits: an even tracker hit count from 2 up to maxHits. MaxTrackerHits (defined after StackZ) is the number of tracker planes of the run, nBlocks * (2 + nAdditionalTrackers).
-// MaxTrackerHits reads settings.csv, so call it once outside an event loop and pass the value to EvenHits.
+// MaxTrackerHits reads settings.csv: call once outside event loops
 inline bool EvenHits(int n, int maxHits){return n >= 2 && n <= maxHits && n % 2 == 0;}
 
-// The whole-event cuts of the F9_PlotReconNew.cpp folders (KE, even planes, theta, avg hits per plane, megaCut track count), shared with PErrorBudget.cpp so the error budget refits the same rows.
-// ke: MeV, below 0 = no KE cut; theta: cut thetaDeg to [thLo, thHi] (a NAN theta fails); firstTrack: at least 3 planes in the fit and exactly 1 recon track in the event.
-// cleanTrack: the per track rule of 7_megaCutClean in place of avgOne and the track count: every plane of the track's own fit has exactly 1 front face event hit (nSharedPlanes == 0, ReconAngleAll.cpp), and at least 3 planes in the fit; the planes of the rest of the event and the track count are not checked (7_megaCutClean adds firstTrack for the track count).
-// tubeMax: mm, below 0 = off; the 8_megaCutTube cut: the tube radius of the track (ReconAngleAll.cpp tubeRadius, the 2 sigma fit error of the block line at the block centre) at most this (a NAN fails). A small radius is a well measured track (many hits, long lever arm).
-// The level is the fixed kMegaTubeMax. The radius takes few discrete values (0.225, 0.246, 0.277, 0.300 mm on the P07 run), so 0.275 mm keeps the tracks up to 0.246 mm and drops the 0.277 mm step.
+// Whole-event cuts of F9, shared with PErrorBudget.cpp; ke MeV (<0 off), theta deg
+// cleanTrack: 7_megaCutClean per track rule; tubeMax mm (<0 off): 8_megaCutTube radius cut
 constexpr double kMegaTubeMax = 0.275; // mm
-// minPlanes: the 8_megaCutTube cut also needs at least MegaTubeMinPlanes(settings) planes in the fit, nAdditionalTrackers + 3. A track born in the last block has at most nAdditionalTrackers + 2 hits (the plane behind it, the extra planes, the ZDC plane), 3 with one extra plane, and the radius of such a track
-// (0.2705 to 0.284 mm, growing with the block thickness) sits on the 0.275 mm edge: it passed in some runs (0.2 m 2 blocks) and failed in others (0.3 m 2 blocks, 0.2 m 3 blocks), so the runs did not keep the same tracks.
-// With one more plane than that the last block is always out, in every run (4 planes with 1 extra plane, 5 with 2), and the radius cut stays as it was. A run with 1 block has no such track, so its 8_megaCutTube is empty.
+// Planes >= nAdditionalTrackers + 3 drops last-block tracks, whose radius sits on the 0.275 mm edge
 inline int MegaTubeMinPlanes(const std::map<std::string, double>& settings){return (int)std::lround(settings.at("nAdditionalTrackers")) + 3;}
 struct EventCut {double ke = -1, thLo = 0, thHi = 1, tubeMax = -1; bool even = false, theta = false, avgOne = false, firstTrack = false, cleanTrack = false; int maxPlanes = 0, minPlanes = 0;};
 inline bool PassEventCut(const EventCut& c, double zdcKEAllD, int nPlanesUsed, int nRecoEv, double thetaDeg, int nPlanesHit, int nTrackerHits, int nSharedPlanes = 0, double tubeRadius = 0){
-    if (c.cleanTrack && (nSharedPlanes != 0 || nPlanesUsed < 3)) return false; // 7_megaCutClean and 8_megaCutTube: the track's own planes have 1 hit each (not the whole event as avgOne), at least 3 planes; the track count is firstTrack, set by 7_megaCutClean only
+    if (c.cleanTrack && (nSharedPlanes != 0 || nPlanesUsed < 3)) return false; // cleanTrack: 1 hit on each of the track's planes; track count is firstTrack
     if (c.ke >= 0 && !(std::isfinite(zdcKEAllD) && zdcKEAllD > c.ke)) return false;
     if (c.even && !EvenHits(nPlanesUsed, c.maxPlanes)) return false;
     if (c.theta && !(thetaDeg >= c.thLo && thetaDeg <= c.thHi)) return false;
@@ -218,7 +193,7 @@ inline bool PassEventCut(const EventCut& c, double zdcKEAllD, int nPlanesUsed, i
     return true;
 }
 
-// Threads for ROOT::EnableImplicitMT: env ANA_NTHREADS, else the hardware thread count (plot.sh splits the cores between its lanes).
+// ImplicitMT threads: env ANA_NTHREADS, else hardware count
 inline unsigned NThreads(){
     static const bool fonts = (PlainFonts(), true); (void)fonts; // first call sets the fonts of every plot
     if (const char* e = std::getenv("ANA_NTHREADS")){
@@ -229,8 +204,7 @@ inline unsigned NThreads(){
     return h ? h : 1;
 }
 
-// Runs f(lo, hi) on contiguous row ranges of [0, n) on NThreads() threads (256 fixed ranges, so a sum of the partial results does not depend on the thread count) and returns the results in range order. The row loops that follow a Columns or
-// DrawPlan read use it, so they run on all the cores instead of one. f only reads shared data; each range builds and returns its own partial result.
+// f(lo, hi) over 256 fixed ranges of [0, n) in parallel, results in order; f only reads shared data
 #include <ROOT/TThreadExecutor.hxx>
 template <class F>
 inline auto MapRows(Long64_t n, F f) -> std::vector<decltype(f(Long64_t(0), Long64_t(0)))>
@@ -242,8 +216,7 @@ inline auto MapRows(Long64_t n, F f) -> std::vector<decltype(f(Long64_t(0), Long
     return ex.Map([&](unsigned c){return f(n * c / nChunk, n * (c + 1) / nChunk);}, ids);
 }
 
-// Rows collected one entry at a time, per RDataFrame slot, as one vector per column (RowsAppend), and the slots appended column by column (RowsMerge, each slot column freed at once).
-// The values of one row go into the same position of every column, so the columns stay aligned whatever the order of the rows. Used by ColumnsUnordered (TreeColumns.h) and DrawPlan.
+// Rows collected per slot, one vector per column; all columns stay row-aligned
 #include <ROOT/RVec.hxx>
 #include <ROOT/RDataFrame.hxx>
 using RowCols = std::vector<std::vector<double>>;
@@ -265,17 +238,14 @@ inline void RowsMerge(std::vector<RowCols>& slots){
     }
 }
 
-// A tree with more than one cluster (a multithreaded Snapshot writes one cluster per task). rdfentry_ is wrong under implicit MT on such a tree (ROOT 6.38: 48 to 76% of the rows of a 5-cluster
-// AnglesRaw at 4 and 8 threads), so the macros take the entry number from WithEntryNumber below. MultiCluster only tells the order-free readers (ColumnsUnordered, DrawPlan::unordered) which trees they are for.
+// rdfentry_ is wrong under implicit MT on multi-cluster trees: use WithEntryNumber
 inline bool MultiCluster(TTree* t){
     auto it = t->GetClusterIterator(0);
     const Long64_t n = t->GetEntries();
     return n > 0 && it.Next() < n && it.Next() < n; // a second cluster starts before the last entry
 }
-// The entry number of each row in its tree, exact under implicit MT, as the ULong64_t column "entryNo"; use it instead of rdfentry_ (tested on a 5-cluster AnglesRaw: rdfentry_ labelled 48 to 76% of
-// the rows wrong at 4 and 8 threads, this was exact in 18 of 18 runs). Every task starts at s.EntryRange().first and counts the rows it reads. The counter has to see every row of the tree, so the column is
-// forced by an always true Filter right here, before any Filter of the caller drops rows. Call it on a node of an RDataFrame built after ROOT::EnableImplicitMT; nSlots is df.GetNSlots().
-// For a TChain the number is the one inside the file of the row, which orders the rows of one file (and so of one event) correctly.
+// Exact "entryNo" column under MT (per file for TChain); call after EnableImplicitMT, nSlots = GetNSlots()
+// The counter must see every row, so it is forced by a Filter before any caller Filter
 inline ROOT::RDF::RNode WithEntryNumber(ROOT::RDF::RNode df, unsigned nSlots){
     auto count = std::make_shared<std::vector<Long64_t>>(std::max(1u, nSlots) + 1, 0);
     return df.DefinePerSample("entryNo_b", [count](unsigned slot, const ROOT::RDF::RSampleInfo& s){(*count)[slot] = 0; return (Long64_t)s.EntryRange().first;})
@@ -283,13 +253,7 @@ inline ROOT::RDF::RNode WithEntryNumber(ROOT::RDF::RNode df, unsigned nSlots){
              .Filter([](ULong64_t){return true;}, {"entryNo"});
 }
 
-// z (mm) of the carbon blocks and tracker planes of the run (2construction.cc), from settings.csv stackSpread (1 or 3; a run without either is an error).
-// stackSpread = 3: the ZDC front face is at zdcFrontZ (m, from the gun at z = 0), the blocks fill the last blockRegion (m) before it, the front face of the first block sits firstBlockZ (m) into that
-// region, and the front faces of the others are spread evenly from there to the ZDC front face:
-// face of block i = F + i * (Z - F) / nBlocks with Z the ZDC face and F = Z - blockRegion + firstBlockZ, block centre = face + half the block.
-// stackSpread = 1: the blocks sit in evenly spaced slots between z = 0 and the ZDC
-// front face (7700 mm), the face being the last slot (block i centred at (i + 1) * 7700 / (nBlocks + 1)). In both, a tracker plane dz behind every block and dz in front of every block but the first,
-// and one plane dz in front of the ZDC (last in planeZ). Here dz is the gap between the edge of the block and the edge of the 0.5 mm tracker (the ZDC face for the last plane).
+// z (mm) of blocks and tracker planes, mirrors 2construction.cc; needs stackSpread (1 or 3)
 struct StackLayout {std::vector<double> blockZ, planeZ; double zdcFront = 7700.0;}; // zdcFront: z (mm) of the ZDC front face
 inline StackLayout StackZ(const std::map<std::string, double>& s){
     const int nBlocks = (int)std::lround(s.at("nBlocks"));
@@ -299,13 +263,13 @@ inline StackLayout StackZ(const std::map<std::string, double>& s){
     const double zdcFrontMm = spread == 3 ? s.at("zdcFrontZ") * 1000.0 : 7700.0, pitch = zdcFrontMm / (nBlocks + 1);
     const double firstFaceMm = spread == 3 ? zdcFrontMm - s.at("blockRegion") * 1000.0 + s.at("firstBlockZ") * 1000.0 : 0.0;
     const double spacing = nBlocks > 0 ? (zdcFrontMm - firstFaceMm) / nBlocks : 0.0;
-    const double offset = s.at("CarbonThickness") * 1000.0 / 2.0 + dzMm + 0.25; // block centre to tracker centre: half block + gap + half tracker (0.5 mm)
+    const double halfBlock = s.at("CarbonThickness") * 1000.0 / 2.0;
+    const double offset = halfBlock + dzMm + 0.25; // block centre to tracker centre: half block + gap + half tracker (0.5 mm)
     StackLayout sp; sp.zdcFront = zdcFrontMm;
-    // nAdditionalTrackers (2construction.cc): extra planes evenly spaced between the plane behind a block and the next plane (the one in front of the next block, or the one in front of the ZDC).
-    // A settings.csv without the key is a run with none.
+    // nAdditionalTrackers: extra planes between a block's rear plane and the next plane; 0 if unset
     const int nAdd = s.count("nAdditionalTrackers") ? (int)std::lround(s.at("nAdditionalTrackers")) : 0;
     const double zdcPlane = zdcFrontMm - dzMm - 0.25;
-    const auto blockCentre = [&](int i){return spread == 3 ? firstFaceMm + i * spacing + s.at("CarbonThickness") * 1000.0 / 2.0 : (i + 1) * pitch;};
+    const auto blockCentre = [&](int i){return spread == 3 ? firstFaceMm + i * spacing + halfBlock : (i + 1) * pitch;};
     for (int i = 0; i < nBlocks; i++){
         const double zc = blockCentre(i);
         sp.blockZ.push_back(zc);
@@ -318,11 +282,10 @@ inline StackLayout StackZ(const std::map<std::string, double>& s){
     return sp;
 }
 
-// The tracker planes of the run, nBlocks * (2 + nAdditionalTrackers) (the longest possible track in planes; 1 block, no extras: 2).
+// Tracker planes in the run: nBlocks * (2 + nAdditionalTrackers)
 inline int MaxTrackerHits(){return (int)StackZ(ReadSettings()).planeZ.size();}
 
-// theta and phi (rad, phi in [0, 2 pi)) of the direction p in the frame where the direction n points along z: the minimal rotation about n x z.
-// p and n need no unit length. ReconAngleAll.cpp (the estimated neutron) uses it.
+// theta, phi (rad, phi in [0, 2 pi)) of p in the frame with n along z; no unit length needed
 inline void RelToDir(const double p[3], const double n[3], double& theta, double& phi){
     const double pn = std::sqrt(p[0] * p[0] + p[1] * p[1] + p[2] * p[2]), nn = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
     const double px = p[0] / pn, py = p[1] / pn, pz = p[2] / pn, nz = n[2] / nn, s = std::hypot(n[0], n[1]) / nn; // s = sin of the rotation angle, nz its cosine
@@ -338,23 +301,19 @@ inline void RelToDir(const double p[3], const double n[3], double& theta, double
     phi = std::atan2(qy, qx); if (phi < 0) phi += 2.0 * M_PI;
 }
 
-// The CE proton (lab theta th, lab phi ph, rad) relative to the TRUE neutron direction (CENDirX/Y/Z): CETHETA_NEUFRAME and CEPHI_NEUFRAME (rad, phi in [0, 2 pi)).
-// Plain functions of the branch values, so they also work inside Draw strings and RDataFrame expressions (CalcAPandT.cpp, F7_SecondaryCE.cpp).
-inline double CEAngleNeu(double th, double ph, double nx, double ny, double nz, bool wantPhi){
-    const double p[3] = {std::sin(th) * std::cos(ph), std::sin(th) * std::sin(ph), std::cos(th)}, n[3] = {nx, ny, nz};
-    double t = 0, f = 0; RelToDir(p, n, t, f);
-    return wantPhi ? f : t;
-}
-// Both angles from one RelToDir call, for C++ code that needs theta and phi together (CalcAPandT.cpp).
+// Proton (lab th, ph, rad) relative to the TRUE neutron: CETHETA_NEUFRAME, CEPHI_NEUFRAME
 inline void CEAnglesNeu(double th, double ph, double nx, double ny, double nz, double& theta, double& phi){
     const double p[3] = {std::sin(th) * std::cos(ph), std::sin(th) * std::sin(ph), std::cos(th)}, n[3] = {nx, ny, nz};
     RelToDir(p, n, theta, phi);
 }
+inline double CEAngleNeu(double th, double ph, double nx, double ny, double nz, bool wantPhi){
+    double t = 0, f = 0; CEAnglesNeu(th, ph, nx, ny, nz, t, f);
+    return wantPhi ? f : t;
+}
 inline double CEThetaNeu(double th, double ph, double nx, double ny, double nz){return CEAngleNeu(th, ph, nx, ny, nz, false);}
 inline double CEPhiNeu(double th, double ph, double nx, double ny, double nz){return CEAngleNeu(th, ph, nx, ny, nz, true);}
 
-// The charge exchange selection of every stage: a CE with its vertex inside one of the carbon blocks (CE in the tracker silicon is left out).
-// The block z positions mirror MyDetectorConstruction (2construction.cc): the blocks and planes as StackZ gives them. fZ < the ZDC front face (StackZ(s).zdcFront) is in front of the ZDC.
+// CE selection: vertex inside a carbon block (tracker silicon excluded)
 inline std::string CarbonCeCut(){
     static std::string memo; static std::map<std::string, double> memoSettings;
     const auto s = ReadSettings();
@@ -372,8 +331,7 @@ inline std::string CarbonCeCut(){
     return memo;
 }
 
-// Plot title in the shared "N. Quantity, Label" format. title is "title;xaxis;yaxis". N is the leading digit groups of the
-// file name joined by dots (1_1_xy_all.pdf -> 1.1), omitted if the file has none. Spaces around every ';' segment are trimmed.
+// title is "title;xaxis;yaxis"; number prefix comes from the file name (1_1_xy.pdf -> 1.1)
 inline std::string PlotTitle(const std::string& path, const std::string& title){
     std::string file = path.substr(path.find_last_of('/') + 1);
     std::string num;
@@ -396,11 +354,7 @@ inline std::string PlotTitle(const std::string& path, const std::string& title){
     return out;
 }
 
-// Seed from median and IQR (robust to sparse bins and far-away outliers),
-// then refit on a window around the fitted mean until it settles.
-// A fit drawn over a sub-range stops at the range edge. Adds dotted continuations of f from each edge out to the
-// histogram axis limits, so it is visible where the fit curve would keep going. Appended after the fit function, so the
-// stats box still reports the real fit.
+// Seed from median and IQR, then refit around the mean until it settles
 inline void DrawFitTails(TH1* h, TF1* f){
     double lo = f->GetXmin(), hi = f->GetXmax();
     auto tail = [&](double a, double b, const char* tag){
@@ -415,29 +369,29 @@ inline void DrawFitTails(TH1* h, TF1* f){
     tail(hi, h->GetXaxis()->GetXmax(), "tailHi");
 }
 
-// The fit equation in a box in the right margin under the stats box (the fit plots use a 0.30 right margin), added to h's
-// function list so it is drawn with h. Parameter names match the stats box.
+// Fit equation box under the stats box; parameter names match it
 static constexpr const char* kGausEq ="Constant #times exp(-(x - Mean)^{2} / 2 Sigma^{2})";
-// On every plot of all recon protons: the CE protons among them under the same cuts, bottom right below the stats and fit boxes.
-// nCEAll: the CE recon protons before any cut, for the share of them the plot's cuts lose (left out when not given), in its own box (DrawCELost).
-// nRecon < 0: a CE protons only plot, only the CE lost box.
-// nReconAll: every recon proton before any cut, for the share of them in the plot's cut region (left out when not given or nRecon < 0).
-// Call it after the legend (and any stats-like info box) is drawn on gPad: the CE lost box is placed under it.
+// CE and recon proton counts, bottom right; nCEAll, nReconAll are before cuts (optional)
+// nRecon < 0: CE only plot. Call after the legend is drawn on gPad
 inline void DrawCELost(double nCE, double nCEAll);
+// The bordered, left aligned text box of the right margin.
+inline TPaveText* MarginBox(double x1, double y1, double x2, double y2, double textSize){
+    TPaveText* pt = new TPaveText(x1, y1, x2, y2, "NDC");
+    pt->SetBorderSize(1); pt->SetFillColor(0); pt->SetTextAlign(12); pt->SetTextSize(textSize);
+    return pt;
+}
 inline void DrawCEPercent(double nCE, double nRecon, double nCEAll = -1, double nReconAll = -1){
     const bool keptLine = nRecon >= 0 && nReconAll > 0;
     const int lines = (nRecon >= 0) + keptLine;
     if (nCEAll > 0) DrawCELost(nCE, nCEAll);
     if (lines == 0) return;
-    TPaveText* pt = new TPaveText(0.745, 0.02, 0.99, 0.02 + 0.04 * lines, "NDC"); // right of the graph and its tick labels on canvases with a 0.28 or 0.30 right margin
-    pt->SetBorderSize(1); pt->SetFillColor(0); pt->SetTextAlign(12); pt->SetTextSize(0.016);
+    TPaveText* pt = MarginBox(0.745, 0.02, 0.99, 0.02 + 0.04 * lines, 0.016); // right of the graph and its tick labels on canvases with a 0.28 or 0.30 right margin
     if (nRecon >= 0) pt->AddText(Form("CE / recon = %.0f / %.0f = %.2f%%", nCE, nRecon, nRecon > 0 ? 100.0 * nCE / nRecon : 0.0));
     if (keptLine) pt->AddText(Form("recon in cut / all = %.0f / %.0f = %.2f%%", nRecon, nReconAll, 100.0 * nRecon / nReconAll));
     pt->Draw();
 }
 
-// "CE lost by cuts" in its own one line box right under the legend on gPad, same width and text size; without a legend where the legend would sit:
-// under the stats box (the histogram's, or a stats-like text box in the right margin), else under where gStyle puts the stats box.
+// "CE lost by cuts" box under the legend, else under the stats box
 inline void DrawCELost(double nCE, double nCEAll){
     TLegend* leg = nullptr; TH1* h = nullptr; TPave* info = nullptr;
     for (TObject* o : *gPad->GetListOfPrimitives()){
@@ -448,20 +402,19 @@ inline void DrawCELost(double nCE, double nCEAll){
     double x1 = 0.745, x2 = 0.99, top = gStyle->GetStatY() - gStyle->GetStatH(), size = 0.016;
     if (leg){x1 = leg->GetX1NDC(); x2 = leg->GetX2NDC(); top = leg->GetY1NDC(); if (leg->GetTextSize() > 0) size = leg->GetTextSize();}
     else {
-        TPave* st = h && !h->TestBit(TH1::kNoStats) ? (TPave*)h->FindObject("stats") : nullptr;
-        if (h && !h->TestBit(TH1::kNoStats) && !st){gPad->Modified(); gPad->Update(); st = (TPave*)h->FindObject("stats");} // ROOT makes the stats box when it paints
+        const bool hasStats = h && !h->TestBit(TH1::kNoStats);
+        TPave* st = hasStats ? (TPave*)h->FindObject("stats") : nullptr;
+        if (hasStats && !st){gPad->Modified(); gPad->Update(); st = (TPave*)h->FindObject("stats");} // ROOT makes the stats box when it paints
         if (st) top = st->GetY1NDC();
         else if (info) top = info->GetY1NDC();
     }
-    TPaveText* pt = new TPaveText(x1, top - 0.05, x2, top - 0.01, "NDC");
+    TPaveText* pt = MarginBox(x1, top - 0.05, x2, top - 0.01, size);
     pt->SetName("ceLost");
-    pt->SetBorderSize(1); pt->SetFillColor(0); pt->SetTextAlign(12); pt->SetTextSize(size);
     pt->AddText(Form("CE lost by cuts = %.0f / %.0f = %.1f%%", nCEAll - nCE, nCEAll, 100.0 * (nCEAll - nCE) / nCEAll));
     pt->Draw();
 }
 
-// The fit's stats box goes in the right margin too: ROOT widens a stats box with fit values into the graph, but keeps the place of one that
-// already exists, so it is made here at the margin's width. The equation box sits above the CE box of DrawCEPercent (at most 0.02 to 0.10).
+// Stats box made here because ROOT will not widen an existing one; equation sits above the CE box
 inline void AddFitEquation(TH1* h, const std::vector<std::string>& lines){
     if (!h->GetListOfFunctions()->FindObject("stats")){
         TPaveStats* st = new TPaveStats(0.745, 0.58, 0.99, 0.935, "brNDC");
@@ -470,35 +423,22 @@ inline void AddFitEquation(TH1* h, const std::vector<std::string>& lines){
         st->SetBorderSize(1); st->SetFillColor(0); st->SetTextFont(42);
         h->GetListOfFunctions()->Add(st);
     }
-    TPaveText* eq = new TPaveText(0.745, 0.17, 0.99, 0.17 + 0.04 * (lines.size() + 1), "NDC");
+    TPaveText* eq = MarginBox(0.745, 0.17, 0.99, 0.17 + 0.04 * (lines.size() + 1), 0.017);
     eq->SetName("fitEquation");
-    eq->SetBorderSize(1); eq->SetFillColor(0); eq->SetTextAlign(12); eq->SetTextSize(0.017);
     eq->AddText("Fit function:");
     for (const auto& l : lines) eq->AddText(l.c_str());
     h->GetListOfFunctions()->Add(eq);
 }
 
-// Unbinned fit of the polarization P to the phi of the protons (degrees, from loDeg to hiDeg): every proton enters the likelihood with its own phi, no bins. The density of a proton is
-// (1 + P A cos phi) / N(P), N(P) = (hi - lo) + P A (sin hi - sin lo) (angles in rad), A the model A of the sample (fixed, aFix) or of the proton itself (aEach). P is found with Newton's method,
-// limited to -1 to 1 (a polarization), and its error is 1 / sqrt(-d2lnL/dP2) at that P. The fit that replaced the chi2 fit of a 50 bin histogram, which the 45 degree grid of the RECONPHIBL_ESTNEU
-// (spikes) pushed to the limit of P.
-// err is the error on P that every caller quotes: the likelihood error (errFit) and the error from A (errA = |P| * the relative error of A, see AMean) in quadrature.
-// A fixed to the mean of a sample has the error of that mean (the spread of A over the theta distribution of the sample, std(A) / sqrt(N)) and the beam spread (kBeamAFrac, see BeamAFrac); the A of
-// each proton (aEach) has the beam spread only.
-// The error of P by source (the side box of the A_eff and P fits, PhiCosFit at the end of this file), all in quadrature in err: errFit the likelihood (statistics of the phi), errA the error of A carried over (errAStat
-// the spread of A over the theta distribution, errABeam the beam energy spread, errARange the est neutron theta range), errPhi the est neutron phi range (PhiRange). Each is |P| times a relative error.
-// p is the corrected P (the biases below applied), err its uncertainty. The biases are known one-sided shifts, corrected and not part of err: pRaw the P of the fit before the correction, biasSmear (the shift is kept whether or not kApplySmearBias applies it) the shift of P from
-// the recon theta smear of A_eff (AMean::smearBias), biasPhi and biasPhi2 the shifts from the est neutron phi range and the block grid phi range (the dilution D of PhiRange), each signed, dil = D * D2 (1 with no range).
-struct PFit {double p = 0, err = 0, errFit = 0, errA = 0, errAStat = 0, errABeam = 0, errARange = 0, errARange2 = 0, errAModel = 0, errPhi = 0, pRaw = 0, biasSmear = 0, biasPhi = 0, biasPhi2 = 0, dil = 1; bool ok = false, atBound = false;}; // errAModel: the errors of the model coefficients A and k (kModelAFrac); errPhi: the est neutron phi range, |P| (1 / D - 1) of the est neutron range D (PhiRange), its own field and NOT in err (the same shift is corrected in p, review/round1/C_referee.md finding 9); atBound: the Newton step was clamped at +-1 (finding 12), the likelihood maximum is outside [-1, 1], errFit is the local curvature there and not a Gaussian error; errARange2: the block grid theta range, like errARange (AMean::RangeErr2), in errA and in the page syst
+// Unbinned fit of polarization P to proton phi (deg): density (1 + P A cos phi) / N(P), P in [-1, 1]
+// err = likelihood and A errors in quadrature; biases are corrected in p, not part of err
+struct PFit {double p = 0, err = 0, errFit = 0, errA = 0, errAStat = 0, errABeam = 0, errARange = 0, errARange2 = 0, errAModel = 0, errPhi = 0, pRaw = 0, biasSmear = 0, biasPhi = 0, biasPhi2 = 0, dil = 1; bool ok = false, atBound = false;}; // atBound: P clamped at +-1, errFit not Gaussian; errPhi is not in err (corrected in p)
 
-// The mean A of a sample with its error: A = sum / n over the protons, StatErr = std(A) / sqrt(n) (the error of the mean over the theta distribution of the sample), BeamErr the beam spread
-// (kBeamAFrac), RangeErr the est neutron theta range: every proton has A at the central theta (the value that is quoted) and at thetaMin and thetaMax of its est neutron range (Add with aLo, aHi),
-// and the range is half the difference of the means of A at the two ends. Err is the three in quadrature, RelErr is relative to the mean and is what the P of that fit carries (AddAErrToP).
-// Add per proton, or add the sums of several parts (+=): n, sum, sum^2, sLo and sHi add over slices. Add(a) alone (or a sum made without the range) has no range error.
-static constexpr bool kApplySmearBias = false; // true takes smearBias out of A_eff and P (Corrected()); false (now) measures and shows it but does not apply it
-static constexpr bool kApplyBlockPhiDilution = false; // true divides P by D2 of the block grid phi range (AddAErrToP); false (now) measures and shows the shift (biasPhi2) but does not apply it
+// Mean A over protons: err = stat, beam and theta range in quadrature; sums add over parts
+static constexpr bool kApplySmearBias = false; // apply smearBias to A_eff and P (false: only measured and shown)
+static constexpr bool kApplyBlockPhiDilution = false; // apply the block grid phi range D2 to P (false: only measured and shown)
 struct AMean {
-    double n = 0, sum = 0, sum2 = 0, sLo = 0, sHi = 0, sLo2 = 0, sHi2 = 0, smearBias = 0; // smearBias: the signed bias of A_eff from a smeared recon theta (A at the recon theta minus A at the true theta, theta is a magnitude, small angles read high), set by the caller; it is only taken out when kApplySmearBias is true (Corrected()), not an error term; sLo2, sHi2: a second range of its own, the block grid (the slope error of the block position fit), added in quadrature with the first
+    double n = 0, sum = 0, sum2 = 0, sLo = 0, sHi = 0, sLo2 = 0, sHi2 = 0, smearBias = 0; // smearBias: signed A_eff bias, not an error; sLo2, sHi2: block grid theta range
     void Add(double a){Add(a, a, a, a, a);}
     void Add(double a, double aLo, double aHi){Add(a, aLo, aHi, a, a);}
     void Add(double a, double aLo, double aHi, double aLo2, double aHi2){n++; sum += a; sum2 += a * a; sLo += aLo; sHi += aHi; sLo2 += aLo2; sHi2 += aHi2;}
@@ -517,8 +457,7 @@ struct AMean {
     double Err() const {const double s = StatErr(), b = BeamErr(), m = ModelErr(), r = RangeErr(); return std::sqrt(s * s + b * b + m * m + r * r);}
     double RelErr() const {const double m = std::fabs(Mean()); return m > 0 ? Err() / m : std::sqrt(kBeamAFrac * kBeamAFrac + kModelAFrac * kModelAFrac);}
 };
-// The est neutron phi range: a proton whose est phi is only known within +-h (rad) has its cos(phi) modulation diluted by sin(h) / h, D is the mean of that over the protons of a fit, and P is
-// too small by the factor D: the error is |P| (1 / D - 1). h >= pi (the tube covers the axis) counts as D = 0 for that proton. Add per proton, or add the sums of parts (+=).
+// Phi dilution D = mean sin(h)/h, h = phi half width (rad), h >= pi counts 0
 struct PhiRange {
     double n = 0, sum = 0, sum2 = 0;
     void Add(double h){const double d = h > 1e-9 ? (h < TMath::Pi() ? std::sin(h) / h : 0.0) : 1.0; n++; sum += d; sum2 += d * d;}
@@ -526,29 +465,27 @@ struct PhiRange {
     double D() const {return n > 0 ? sum / n : 1.0;}
     double RelErr() const {const double d = D(); return d > 1e-6 ? 1 / d - 1 : 0.0;}
 };
-// The error bar of every bin of a phi histogram: sqrt(N), the statistics of the count, with delta_phi, the relative size of the est neutron frame phi range dilution (PhiRange::RelErr, 1 / D - 1, the errPhi of AddAErrToP),
-// added in quadrature: sqrt(N + (N delta_phi)^2). The unbinned fits do not use the bins, so this is the drawn error only.
+// Bin error sqrt(N + (N delta_phi)^2), drawn only; unbinned fits ignore bins
 inline void AddPhiBinErrors(TH1* h, double deltaRel){
     for (int b = 1; b <= h->GetNbinsX(); b++){const double c = h->GetBinContent(b); h->SetBinError(b, std::sqrt(c + c * c * deltaRel * deltaRel));}
 }
-// P carries the errors of A, and with ph the phi range. aEachBeamOnly: A of each proton, so the beam spread only (the range of A is of the mean).
+// P carries the A and phi range errors; aEachBeamOnly: A per proton, so beam spread only
 inline void AddAErrToP(PFit& r, const AMean& a, const PhiRange* ph = nullptr, bool aEachBeamOnly = false, const PhiRange* ph2 = nullptr){
     r.pRaw = r.p;
     r.errFit = r.err;
     const double m = std::fabs(a.Mean()), ap = std::fabs(r.p);
-    r.errAStat = aEachBeamOnly || m <= 0 ? 0.0 : ap * a.StatErr() / m;
+    const bool ofMean = !(aEachBeamOnly || m <= 0); // the errors of the mean A
+    r.errAStat = ofMean ? ap * a.StatErr() / m : 0.0;
     r.errABeam = ap * kBeamAFrac;
     r.errAModel = ap * kModelAFrac;
-    r.errARange = aEachBeamOnly || m <= 0 ? 0.0 : ap * a.RangeErr() / m;
-    r.errARange2 = aEachBeamOnly || m <= 0 ? 0.0 : ap * a.RangeErr2() / m; // the block grid range, in quadrature with the first
-    // P goes as 1 / A_eff: at A_eff max (rel = the relative A_eff error, terms above in quadrature) it is |P| / (1 + rel), at A_eff min |P| / (1 - rel); the first order error is |P| rel (a 1 sigma propagation; the half span of P / (1 +- rel) differs from it by rel^2 only)
-    // errAStat (std(A) / sqrt(n)) is not in rel: A_eff is exact for the fitted tracks, so its spread is not an error on P (errFit and the bootstrap hold the real statistics); it stays as a field for the information rows
+    r.errARange = ofMean ? ap * a.RangeErr() / m : 0.0;
+    r.errARange2 = ofMean ? ap * a.RangeErr2() / m : 0.0; // the block grid range, in quadrature with the first
+    // First order: rel error of P = rel error of A_eff; errAStat is information only, not in rel
     const double rel = ap > 0 ? std::sqrt(r.errABeam * r.errABeam + r.errAModel * r.errAModel + r.errARange * r.errARange + r.errARange2 * r.errARange2) / ap : 0.0;
     r.errA = ap * rel;
-    // The biases are corrected, one step each: P = pRaw * A / A_corrected (the fit used the A of the recon theta), then / D of the est neutron phi range, then / D2 of the block grid range.
-    // The errors above scale with P, so they are scaled by the same factor and err holds the uncertainties only.
+    // Bias corrections on P; errors are scaled by the same factor
     double p = r.p;
-    const double c = a.Mean() - a.smearBias; // A_eff without the recon theta smear; biasSmear is its shift on P whether or not it is applied (kApplySmearBias), so a bias table can show it
+    const double c = a.Mean() - a.smearBias; // biasSmear is reported whether or not applied
     const double smearFac = !aEachBeamOnly && m > 0 && c * a.Mean() > 0 ? a.Mean() / c : 1.0;
     r.biasSmear = p * smearFac - p; if (kApplySmearBias) p *= smearFac;
     const double d1 = ph && ph->D() > 1e-6 ? ph->D() : 1.0, d2 = ph2 && ph2->D() > 1e-6 ? ph2->D() : 1.0;
@@ -556,17 +493,17 @@ inline void AddAErrToP(PFit& r, const AMean& a, const PhiRange* ph = nullptr, bo
     r.biasPhi2 = p / d2 - p; if (kApplyBlockPhiDilution) p /= d2; // the block grid step only when applied
     r.dil = d1 * (kApplyBlockPhiDilution ? d2 : 1.0); // p * dil = pRaw, so the fit curve stays on the data
     const double f = r.pRaw != 0 ? p / r.pRaw : 1.0;
-    r.p = p; r.errFit *= f; r.errA *= f; r.errAStat *= f; r.errABeam *= f; r.errAModel *= f; r.errARange *= f; r.errARange2 *= f;
-    r.errPhi = std::fabs(p) * (1.0 / d1 - 1.0); // the est neutron phi range as an error as well as the correction above: the size of the dilution the range model says is there
+    r.p = p;
+    for (double* e : {&r.errFit, &r.errA, &r.errAStat, &r.errABeam, &r.errAModel, &r.errARange, &r.errARange2}) *e *= f;
+    r.errPhi = std::fabs(p) * (1.0 / d1 - 1.0);
     r.err = std::sqrt(r.errFit * r.errFit + r.errA * r.errA); // errPhi is not in err: the same shift is already corrected in p (biases are not errors)
 }
-// The one split of the error of a corrected P into statistics and systematic, for the phi fit pages and scan_stats.csv (round 2 review): stat = errFit (the likelihood), tot = err (errFit and errA in quadrature),
-// syst = what is left, so it holds errABeam, errAModel, errARange and errARange2 (in quadrature, errA; errAStat is not an error, A_eff is exact for the fitted tracks). The biases (biasPhi, biasSmear) are corrected in p and are not errors, so they are not in it.
-struct PSplit {double stat = 0, syst = 0, tot = 0, biasSmear = 0, biasPhi = 0, biasPhi2 = 0;}; // bias*: the signed shifts of P, known and not in stat, syst or tot; applied in P: biasPhi always, biasSmear when kApplySmearBias, biasPhi2 when kApplyBlockPhiDilution
+// Split of err: stat = errFit, syst = the rest; biases are not included
+struct PSplit {double stat = 0, syst = 0, tot = 0, biasSmear = 0, biasPhi = 0, biasPhi2 = 0;}; // signed shifts of P, not in stat, syst or tot
 inline PSplit SplitPErr(const PFit& r){PSplit s; s.stat = r.errFit; s.tot = r.err; s.syst = std::sqrt(std::max(0.0, r.err * r.err - r.errFit * r.errFit)); s.biasSmear = r.biasSmear; s.biasPhi = r.biasPhi; s.biasPhi2 = r.biasPhi2; return s;}
-// The one text line of the biases for a plot box (TLatex): each shift on P with whether it is applied. Biases are separate from the +- of the P line.
+// One TLatex line listing each bias on P and whether applied
 inline std::string BiasLine(const PFit& r){return std::string(Form("biases, not in the #pm:  #theta smear %+.3f (%s),  #phi range %+.3f (applied),  block #phi %+.3f (%s)", r.biasSmear, kApplySmearBias ? "applied" : "not applied", r.biasPhi, r.biasPhi2, kApplyBlockPhiDilution ? "applied" : "not applied"));}
-// P of an unbinned fit by Newton's method from 0, limited to -1 to 1: derivs(p, d1, d2) gives dlnL/dP and d2lnL/dP2. Stops when P moves less than tol, or when d2 is not negative.
+// Newton's method for P in [-1, 1]; derivs(p, d1, d2) gives dlnL/dP, d2lnL/dP2
 template <class D>
 inline double NewtonP(D derivs, double tol, bool* clamped = nullptr){ // clamped (optional) is set true when a step was cut at -1 or 1
     double p = 0, d1, d2;
@@ -581,7 +518,7 @@ inline double NewtonP(D derivs, double tol, bool* clamped = nullptr){ // clamped
     }
     return p;
 }
-// cosPhi: cos(phi) of every proton (a: its A, or null for aFix). parallel: the sums over the protons run on all threads (not when the caller is already one of the threads).
+// a: per proton A, or null for aFix; parallel: false if already inside a thread
 inline PFit UnbinnedPFromCos(const double* cosPhi, Long64_t n, const double* a, const AMean& aMean, double loDeg, double hiDeg, bool parallel = true, const PhiRange* ph = nullptr, const PhiRange* ph2 = nullptr){
     PFit r;
     const double aFix = aMean.Mean();
@@ -611,25 +548,22 @@ inline PFit UnbinnedPFromCos(const double* cosPhi, Long64_t n, const double* a, 
     AddAErrToP(r, aMean, ph, a != nullptr, ph2); // the A of each proton: the beam spread only
     return r;
 }
-// aMean: the A fixed for every proton (its error goes into P), or, with aEach, the A of each proton (aMean is then not used: pass AMean())
+// aEach: per proton A (pass AMean() as aMean), else aMean for all
 inline PFit UnbinnedP(const std::vector<double>& phiDeg, const AMean& aMean, double loDeg = 0, double hiDeg = 360, const std::vector<double>* aEach = nullptr, bool parallel = true, const PhiRange* ph = nullptr, const PhiRange* ph2 = nullptr){
     std::vector<double> cs(phiDeg.size());
     for (size_t i = 0; i < cs.size(); i++) cs[i] = std::cos(phiDeg[i] * TMath::Pi() / 180);
     return UnbinnedPFromCos(cs.data(), (Long64_t)cs.size(), aEach ? aEach->data() : nullptr, aMean, loDeg, hiDeg, parallel, ph, ph2);
 }
 
-// A chi2 fit of P in phi bins that carries the phi and theta error of every proton (the unbinned fit and its P stay as they are, this is the second P beside it). The expected count of bin j is
-// Nb + Q x_j with Q = P Nb, x_j = <A_i>_j c_j: A_i the A of proton i at its recon theta, <>_j the mean over the protons in bin j, c_j the cos of the bin averaged over its width.
-// The phi half-width h_i (rad) of each proton is only in the bin errors, there is no dilution factor in the model. The error of bin j is sqrt(N_j) plus, in quadrature, the phi error as bin migration, N_j <min(1, h_i / bin width)>_j (the share of the protons whose
-// phi range reaches over a bin edge), and the theta error, Nb |P| c_j <|A_hi - A_lo| / 2>_j (the A range of the est neutron theta range). Both errors scale with the fit, so P goes in from the last step: 4 steps.
-// Each step is a weighted linear fit of (Nb, Q), P = Q / Nb with its error from the covariance. aLo, aHi: A at the two ends of the theta range, hRad: 0 for a proton without a range.
-struct ChiFit {double p = 0, err = 0, chi2 = 0; int ndf = 0; bool ok = false; std::vector<double> bx, bn, be, bm, bmig, bth, bhx; double nbar = 0, aD = 0;}; // bx, bn, be, bm: the bin centre (deg), the count, the error and the expected count of every bin with protons; bmig, bth: the phi migration and the theta range part of that error; aD: <A D> of all protons
+// Binned chi2 P fit with per proton phi and theta errors in the bin errors; 4 iterations
+// hRad = 0: proton without a range; aLo, aHi: A at the theta range ends
+struct ChiFit {double p = 0, err = 0, chi2 = 0; int ndf = 0; bool ok = false; std::vector<double> bx, bn, be, bm, bmig, bth, bhx; double nbar = 0, aD = 0;}; // per non-empty bin: center (deg), count, error, expected; bmig, bth: phi and theta parts
 inline ChiFit ChiSqP(const std::vector<double>& phiDeg, const std::vector<double>& a, const std::vector<double>& aLo, const std::vector<double>& aHi, const std::vector<double>& hRad, int nb = 36, double loDeg = 0, double hiDeg = 360){
     ChiFit r;
     const size_t n = phiDeg.size();
     if (n < 10 || nb < 3 || a.size() != n || aLo.size() != n || aHi.size() != n || hRad.size() != n) return r;
     const double pi = TMath::Pi(), lo = loDeg * pi / 180, w = (hiDeg - loDeg) / nb * pi / 180;
-    std::vector<double> cnt(nb, 0.0), sa(nb, 0.0), sr(nb, 0.0), sm(nb, 0.0), cj(nb, 0.0), sh(nb, 0.0); // sh: the sum of the phi half-widths (deg) of the protons of the bin, for the horizontal error bar of the plot
+    std::vector<double> cnt(nb, 0.0), sa(nb, 0.0), sr(nb, 0.0), sm(nb, 0.0), cj(nb, 0.0), sh(nb, 0.0); // sum of phi half widths (deg) per bin, for the horizontal error bar
     for (int j = 0; j < nb; j++) cj[j] = (std::sin(lo + (j + 1) * w) - std::sin(lo + j * w)) / w;
     for (size_t i = 0; i < n; i++){
         const int j = (int)std::floor((phiDeg[i] - loDeg) / (hiDeg - loDeg) * nb);
@@ -637,15 +571,18 @@ inline ChiFit ChiSqP(const std::vector<double>& phiDeg, const std::vector<double
         const double h = hRad[i];
         cnt[j] += 1; sa[j] += a[i]; sr[j] += 0.5 * std::fabs(aHi[i] - aLo[i]); sm[j] += std::min(1.0, h / w); sh[j] += std::min(h, pi) * 180 / pi;
     }
-    double nTot = 0; for (int j = 0; j < nb; j++) nTot += cnt[j];
+    const double nTot = std::accumulate(cnt.begin(), cnt.end(), 0.0);
     if (nTot < 10) return r;
     double p = 0, nbar = nTot / nb, S = 0, Sx = 0, Sxx = 0, Sy = 0, Sxy = 0, det = 1;
+    // x_j, the theta range part of the error and the variance of bin j (at the current nbar and P)
+    const auto xOf = [&](int j){return sa[j] / cnt[j] * cj[j];};
+    const auto thOf = [&](int j){return nbar * std::fabs(p) * std::fabs(cj[j]) * sr[j] / cnt[j];};
+    const auto varOf = [&](int j){const double th = thOf(j); return cnt[j] + sm[j] * sm[j] + th * th;};
     for (int step = 0; step < 4; step++){
         S = Sx = Sxx = Sy = Sxy = 0;
         for (int j = 0; j < nb; j++){
             if (cnt[j] < 1) continue;
-            const double x = sa[j] / cnt[j] * cj[j], mig = cnt[j] * sm[j] / cnt[j], th = nbar * std::fabs(p) * std::fabs(cj[j]) * sr[j] / cnt[j];
-            const double wt = 1.0 / (cnt[j] + mig * mig + th * th);
+            const double x = xOf(j), wt = 1.0 / varOf(j);
             S += wt; Sx += wt * x; Sxx += wt * x * x; Sy += wt * cnt[j]; Sxy += wt * x * cnt[j];
         }
         det = S * Sxx - Sx * Sx;
@@ -659,23 +596,20 @@ inline ChiFit ChiSqP(const std::vector<double>& phiDeg, const std::vector<double
     int used = 0;
     for (int j = 0; j < nb; j++){
         if (cnt[j] < 1) continue;
-        const double x = sa[j] / cnt[j] * cj[j], mig = sm[j], th = nbar * std::fabs(p) * std::fabs(cj[j]) * sr[j] / cnt[j];
-        const double res = cnt[j] - nbar - q * x;
-        const double var = cnt[j] + mig * mig + th * th;
+        const double x = xOf(j), var = varOf(j), res = cnt[j] - nbar - q * x;
         r.chi2 += res * res / var; used++;
-        r.bx.push_back(loDeg + (j + 0.5) * (hiDeg - loDeg) / nb); r.bn.push_back(cnt[j]); r.be.push_back(std::sqrt(var)); r.bm.push_back(nbar + q * x); r.bmig.push_back(mig); r.bth.push_back(th); r.bhx.push_back(sh[j] / cnt[j]);
+        r.bx.push_back(loDeg + (j + 0.5) * (hiDeg - loDeg) / nb); r.bn.push_back(cnt[j]); r.be.push_back(std::sqrt(var)); r.bm.push_back(nbar + q * x); r.bmig.push_back(sm[j]); r.bth.push_back(thOf(j)); r.bhx.push_back(sh[j] / cnt[j]);
     }
-    { double sAll = 0; for (int j = 0; j < nb; j++) sAll += sa[j]; r.aD = sAll / nTot; }
+    r.aD = std::accumulate(sa.begin(), sa.end(), 0.0) / nTot;
     r.nbar = nbar;
     r.ndf = used - 2; r.ok = true;
     return r;
 }
 
-// The curve N0 (1 + P A cos phi) of the unbinned P in the histogram h (50 bins over 0 to 360, N0 = entries / bins), where the stats box and WritePlotNumbers (fit_values.csv) look for a fit.
-// Without chi2: chi2 and ndf stay 0. draw: the curve is drawn with the histogram; otherwise it only sits in the function list, like a fit with option "0".
-// A is the fixed A with its error (the stats box shows A +- aErr instead of +- 0).
+// Unbinned P curve added to h (50 phi bins) where stats box and fit_values.csv expect a fit
+// draw = false only stores it in the function list
 inline TF1* AddUnbinnedFit(TH1* h, const char* name, const PFit& r, double aFix, double aErr, bool draw){
-    TF1* f = new TF1(name, "[0] * (1 + [1] * [2] * [3] * cos(x * TMath::Pi() / 180))", 0, 360); // P and A are the corrected ones, D (the phi dilution of the biases) puts the curve back on the data: P A D = pRaw A raw
+    TF1* f = new TF1(name, "[0] * (1 + [1] * [2] * [3] * cos(x * TMath::Pi() / 180))", 0, 360); // corrected P and A; D puts the curve back on the data
     f->SetParNames("N0 (mean per bin)", "P", "A", "D (phi dilution)");
     f->SetParameters(h->GetEntries() / h->GetNbinsX(), r.p, aFix, r.dil);
     f->SetParError(1, r.err);
@@ -687,14 +621,11 @@ inline TF1* AddUnbinnedFit(TH1* h, const char* name, const PFit& r, double aFix,
     return f;
 }
 
-// The RDataFrame string expressions (Filter, Define, Histo of a Draw string) are compiled by cling when the macro runs, with the optimizer on, and that was most of the time of the plot macros:
-// they read small trees, so the code of an expression runs for a few hundred thousand rows only. ".O 0" halved the time of Plot3D (ANA_JIT_O1=1 keeps the default). Not for the macros that read the big trees.
+// RDataFrame string expressions JIT at -O0 (".O 0"), much faster on small trees; ANA_JIT_O1=1 keeps -O1
 inline void FastJit(){if (!std::getenv("ANA_JIT_O1")) gInterpreter->ProcessLine(".O 0");}
 
-// Bin string "n,lo,hi" for a plot of the ZDC block positions (fDx, fDy): the ZDC is a grid of nCols cells over 400 mm, and every bin holds the same whole number of cells.
-// A bin width that is not a multiple of the pitch (a plain 100 bins over 100 mm on a pitch of 400 / 801 mm) holds one cell more in some bins than in the others:
-// a bin that starts on a cell center, like the one at x = 0, holds the extra cell, which is a line at x = 0 and y = 0 in the 2D plots and spikes in the slices.
-// The bin is k cells wide, the closest width to targetMm, and the bins are centered on the grid: an odd nCols has a cell at 0, so n and k are odd, an even one has an edge at 0, so n is even.
+// "n,lo,hi" for ZDC block positions: whole cells per bin (400 mm / nCols pitch), centered on the grid
+// otherwise bins hold uneven cell counts and spike at 0
 inline std::string BlockBins(int nCols, double targetMm, double halfRangeMm){
     const double pitch = 400.0 / nCols;
     int k = std::max(1, (int)std::lround(targetMm / pitch));
@@ -706,15 +637,11 @@ inline std::string BlockBins(int nCols, double targetMm, double halfRangeMm){
     return Form("%d,%.6f,%.6f", n, -lo, lo);
 }
 
-// ---- Unbinned fits of a gaussian (the position, energy and residual plots) ----
-// The raw values x of the plot enter the likelihood one by one, no bins. In window mode (cell == 0) the density of a value in [lo, hi] is
-//   (1 - fb) [ (1 - f2) G(x; mu, s) + f2 G(x; mu2, s2) ] + fb / (hi - lo),
-// each G a gaussian normalised over the window (erf), the second gaussian (nGaus 2) and the flat part (flat) optional. In cell mode (cell > 0, the values sit on a grid of that pitch,
-// the ZDC blocks) the probability of a value is the gaussian probability of its cell, normalised over [lo, hi].
-// Parameters, in this order: mu, s, [mu2, s2, f2 if nGaus is 2], [fb if flat]. The minimiser is a plain Nelder-Mead (no Minuit2: it is not in every ROOT build) and the errors come from the
-// inverse of the finite-difference Hessian of -ln L at the minimum, like the P fit's 1 / sqrt(-d2lnL/dP2).
-constexpr int kFitNone = 0, kFitCore = 1, kFitBlocks = 2; // the gaussian fit a plot gets (F1_2_Plot3D.cpp drawPlot): none, FitCore (window, background, second gaussian), FitBlocks (block cells)
+// Unbinned gaussian fits: cell == 0 window mode, cell > 0 values on a grid of that pitch
+// Parameters: mu, s, [mu2, s2, f2 if nGaus 2], [fb if flat]; Nelder-Mead, no Minuit2
+constexpr int kFitNone = 0, kFitCore = 1, kFitBlocks = 2; // none, FitCore (window, background, 2nd gaussian), FitBlocks (block cells)
 inline double GausCdf(double z){return 0.5 * std::erfc(-z / 1.4142135623730951);}
+inline double GausFrac(double lo, double hi, double mu, double s){return GausCdf((hi - mu) / s) - GausCdf((lo - mu) / s);} // the share of the gaussian between lo and hi
 
 struct UGaussModel {
     double lo = 0, hi = 0, cell = 0; int nGaus = 1; bool flat = false;
@@ -727,8 +654,8 @@ inline double UGaussNll(const std::vector<double>& x, const UGaussModel& m, cons
     size_t ix = 2;
     if (m.nGaus == 2){mu2 = p[2]; s2 = p[3]; f2 = p[4]; ix = 5;}
     if (m.flat) fb = p[ix];
-    const double z1 = GausCdf((m.hi - mu) / s) - GausCdf((m.lo - mu) / s);
-    const double z2 = m.nGaus == 2 ? GausCdf((m.hi - mu2) / s2) - GausCdf((m.lo - mu2) / s2) : 1.0;
+    const double z1 = GausFrac(m.lo, m.hi, mu, s);
+    const double z2 = m.nGaus == 2 ? GausFrac(m.lo, m.hi, mu2, s2) : 1.0;
     if (!(z1 > 1e-12) || !(z2 > 1e-12)) return 1e300;
     const double inv = 1.0 / std::sqrt(2.0 * TMath::Pi()), flatDens = fb / (m.hi - m.lo);
     // the sum over the values for the range [a, z) of x
@@ -737,7 +664,7 @@ inline double UGaussNll(const std::vector<double>& x, const UGaussModel& m, cons
         for (Long64_t i = a; i < z; i++){
             const double v = x[(size_t)i];
             double pdf;
-            if (m.cell > 0) pdf = (GausCdf((v + 0.5 * m.cell - mu) / s) - GausCdf((v - 0.5 * m.cell - mu) / s)) / z1;
+            if (m.cell > 0) pdf = GausFrac(v - 0.5 * m.cell, v + 0.5 * m.cell, mu, s) / z1;
             else {
                 const double a2 = (v - mu) / s;
                 pdf = inv * std::exp(-0.5 * a2 * a2) / (s * z1);
@@ -748,13 +675,22 @@ inline double UGaussNll(const std::vector<double>& x, const UGaussModel& m, cons
         }
         return part;
     };
-    // the minimiser calls this thousands of times: a long x is summed on all the threads (the range sums are added in range order; the last digits can differ from the serial sum)
+    // long x is summed on all threads; last digits can differ from serial
     if (x.size() < 200000) return sumRange(0, (Long64_t)x.size());
     double nll = 0;
     for (double part : MapRows((Long64_t)x.size(), sumRange)) nll += part;
     return nll;
 }
 
+// Orders the vertices s and their values fv from the lowest value up.
+inline void SortSimplex(std::vector<std::vector<double>>& s, std::vector<double>& fv){
+    std::vector<size_t> idx(fv.size());
+    std::iota(idx.begin(), idx.end(), 0);
+    std::sort(idx.begin(), idx.end(), [&](size_t a, size_t b){return fv[a] < fv[b];});
+    std::vector<std::vector<double>> s2(s.size()); std::vector<double> f2(fv.size());
+    for (size_t i = 0; i < idx.size(); i++){s2[i] = s[idx[i]]; f2[i] = fv[idx[i]];}
+    s.swap(s2); fv.swap(f2);
+}
 inline std::vector<double> NelderMead(const std::function<double(const std::vector<double>&)>& f, const std::vector<double>& x0, const std::vector<double>& step){
     const size_t n = x0.size();
     std::vector<double> best = x0;
@@ -764,39 +700,32 @@ inline std::vector<double> NelderMead(const std::function<double(const std::vect
         std::vector<double> fv(n + 1);
         for (size_t i = 0; i <= n; i++) fv[i] = f(s[i]);
         for (int it = 0; it < 3000; it++){
-            std::vector<size_t> idx(n + 1);
-            std::iota(idx.begin(), idx.end(), 0);
-            std::sort(idx.begin(), idx.end(), [&](size_t a, size_t b){return fv[a] < fv[b];});
-            std::vector<std::vector<double>> s2(n + 1); std::vector<double> f2(n + 1);
-            for (size_t i = 0; i <= n; i++){s2[i] = s[idx[i]]; f2[i] = fv[idx[i]];}
-            s = s2; fv = f2;
+            SortSimplex(s, fv);
             double spread = 0;
             for (size_t i = 1; i <= n; i++) for (size_t k = 0; k < n; k++) spread = std::max(spread, std::fabs(s[i][k] - s[0][k]) / (std::fabs(s[0][k]) + step[k]));
             if (spread < 1e-8 && std::fabs(fv[n] - fv[0]) < 1e-9 * (std::fabs(fv[0]) + 1.0)) break;
             std::vector<double> c(n, 0.0);
             for (size_t i = 0; i < n; i++) for (size_t k = 0; k < n; k++) c[k] += s[i][k] / n;
-            auto along = [&](double t){std::vector<double> q(n); for (size_t k = 0; k < n; k++) q[k] = c[k] + t * (s[n][k] - c[k]); return q;}; // t = -1 reflect, -2 expand, 0.5 contract inside, -0.5 contract outside
+            const auto along = [&](double t){std::vector<double> q(n); for (size_t k = 0; k < n; k++) q[k] = c[k] + t * (s[n][k] - c[k]); return q;}; // t = -1 reflect, -2 expand, 0.5 contract inside, -0.5 contract outside
+            const auto replaceWorst = [&](const std::vector<double>& x, double fx){s[n] = x; fv[n] = fx;};
             const std::vector<double> xr = along(-1.0); const double fr = f(xr);
             if (fr < fv[0]){
                 const std::vector<double> xe = along(-2.0); const double fe = f(xe);
-                if (fe < fr){s[n] = xe; fv[n] = fe;} else {s[n] = xr; fv[n] = fr;}
+                if (fe < fr) replaceWorst(xe, fe); else replaceWorst(xr, fr);
             } else if (fr < fv[n - 1]){
-                s[n] = xr; fv[n] = fr;
+                replaceWorst(xr, fr);
             } else {
                 const std::vector<double> xc = along(fr < fv[n] ? -0.5 : 0.5); const double fc = f(xc);
-                if (fc < std::min(fr, fv[n])){s[n] = xc; fv[n] = fc;}
-                else for (size_t i = 1; i <= n; i++){for (size_t k = 0; k < n; k++) s[i][k] = s[0][k] + 0.5 * (s[i][k] - s[0][k]); fv[i] = f(s[i]);}
+                if (fc < std::min(fr, fv[n])) replaceWorst(xc, fc);
+                else for (size_t i = 1; i <= n; i++){for (size_t k = 0; k < n; k++) s[i][k] = s[0][k] + 0.5 * (s[i][k] - s[0][k]); fv[i] = f(s[i]);} // shrink
             }
         }
-        size_t b = 0;
-        for (size_t i = 1; i <= n; i++) if (fv[i] < fv[b]) b = i;
-        best = s[b];
+        best = s[std::min_element(fv.begin(), fv.end()) - fv.begin()];
     }
     return best;
 }
 
-// Errors of the parameters p at the minimum of f (-ln L): sqrt of the diagonal of the inverse Hessian, from central differences with steps h. 0 where the Hessian cannot be inverted
-// (a parameter at its bound).
+// sqrt of inverse Hessian diagonal of -ln L; 0 where not invertible
 inline std::vector<double> NllErrors(const std::function<double(const std::vector<double>&)>& f, const std::vector<double>& p, const std::vector<double>& h){
     const size_t n = p.size();
     std::vector<double> err(n, 0.0);
@@ -841,16 +770,16 @@ inline UGaussFit FitUGaus(const std::vector<double>& x, const UGaussModel& m, co
     return r;
 }
 
-// The fitted curve as a TF1 of the names of the old binned fits (Constant, Mean, Sigma, [Constant2, Mean2, Sigma2], [Background]) in the function list of h, so the stats box, the fit equation box
-// and fit_values.csv read it like before. Height in counts per bin of h (it overlays the histogram), chi2 and NDF 0 (unbinned). Constant = mass * binWidth / (sigma sqrt(2 pi) Z).
+// TF1 with the binned fit parameter names, counts per bin; chi2, NDF 0
 inline TF1* AddGausCurve(TH1* h, const char* name, const UGaussFit& r, const UGaussModel& m){
     const double bw = h->GetBinWidth(1), nEff = r.n, root2pi = std::sqrt(2.0 * TMath::Pi());
-    const double fb = m.flat ? r.p[m.nGaus == 2 ? 5 : 2] : 0.0, fbErr = m.flat ? r.err[m.nGaus == 2 ? 5 : 2] : 0.0;
+    const int iFb = m.nGaus == 2 ? 5 : 2; // the flat share among the fit parameters
+    const double fb = m.flat ? r.p[iFb] : 0.0, fbErr = m.flat ? r.err[iFb] : 0.0;
     const double f2 = m.nGaus == 2 ? r.p[4] : 0.0;
     const char* form = m.nGaus == 2 ? "gaus(0) + gaus(3) + pol0(6)" : m.flat ? "gaus(0) + pol0(3)" : "gaus";
     TF1* f = new TF1(name, form, m.lo, m.hi);
     auto gauss = [&](int slot, double mu, double s, double muErr, double sErr, double mass){
-        const double z = GausCdf((m.hi - mu) / s) - GausCdf((m.lo - mu) / s);
+        const double z = GausFrac(m.lo, m.hi, mu, s);
         const double c = mass * nEff * bw / (s * root2pi * z);
         f->SetParameter(slot, c); f->SetParError(slot, c / std::sqrt(std::max(nEff, 1.0)));
         f->SetParameter(slot + 1, mu); f->SetParError(slot + 1, muErr);
@@ -871,7 +800,7 @@ inline TF1* AddGausCurve(TH1* h, const char* name, const UGaussFit& r, const UGa
     return f;
 }
 
-// Pearson chi2 of h against the curve f per degree of freedom, bins with at least 1 expected count: only used to decide whether the core fit needs a second gaussian, never to fit.
+// chi2/ndf of h vs f, only to decide on a second gaussian
 inline double CurveChi2PerNdf(TH1* h, TF1* f, int nPar){
     double chi2 = 0; int nb = 0;
     for (int b = 1; b <= h->GetNbinsX(); b++){
@@ -884,8 +813,7 @@ inline double CurveChi2PerNdf(TH1* h, TF1* f, int nPar){
     return nb > nPar ? chi2 / (nb - nPar) : 0.0;
 }
 
-// Block positions (fDx) are discrete cell centers (one bin of h per block, bin width = block pitch). Unbinned fit of the gaussian to the values x, each value with the probability of
-// its cell (gaussian integrated over the block width), over the whole axis of h, seeded from the mean and RMS. No windowed refit, since a block cannot be split.
+// Unbinned gaussian over block cells (fDx); no windowed refit
 inline void FitBlocks(TH1* h, const std::vector<double>& x){
     const double bw = h->GetBinWidth(1), lo = h->GetXaxis()->GetXmin(), hi = h->GetXaxis()->GetXmax();
     std::vector<double> v;
@@ -902,50 +830,59 @@ inline void FitBlocks(TH1* h, const std::vector<double>& x){
     AddFitEquation(h, {kGausEq, "unbinned fit", "integrated over each block"});
 }
 
-// Unbinned fit of the core of the values x of h: a gaussian on a window around the peak (mean +- 2.5 sigma, refitted until it settles), plus a flat background when the plot has one (phi
-// difference wrapped at +-180), plus a second wider gaussian when that does not describe the shoulders. h is only used for the seed and the axis.
-inline void FitCore(TH1* h, const std::vector<double>& x){
-    if (h->GetEntries() < 3) return;
-
-    // Seed from the peak bin and its FWHM, not the quantiles: a flat background (e.g. phi difference, wrapped at
-    // +-180) inflates the IQR until the window covers the whole histogram and the fit goes broad.
-    double bw = h->GetBinWidth(1);
-    // The seed (peak bin, background, FWHM) is read from a lightly smoothed copy: with few entries one noisy bin
-    // looked like a one-bin-wide peak and the fit locked onto it.
+// FitCore seeds: peak, width, height, flat background (counts per bin)
+struct CoreSeed {double mean = 0, sigma = 0, peak = 0, bkg = 0;};
+inline CoreSeed SeedCore(TH1* h){
+    // Seed from peak and FWHM: a flat background inflates the IQR
+    const double bw = h->GetBinWidth(1);
+    // Seed from a smoothed copy so one noisy bin is not taken as the peak
     std::unique_ptr<TH1> hs(static_cast<TH1*>(h->Clone("fitCoreSeed")));
     hs->SetDirectory(nullptr);
     hs->Smooth(2);
-    int pk = hs->GetMaximumBin();
-    double mean = hs->GetBinCenter(pk);
+    const int pk = hs->GetMaximumBin();
+    CoreSeed seed;
+    seed.mean = hs->GetBinCenter(pk);
+    seed.peak = hs->GetBinContent(pk);
 
-    // Flat background level = median bin content (robust to the peak). Only when it is a real fraction of the peak
-    // (e.g. phi difference wrapped at +-180) is the background fitted; otherwise the plain gaussian is kept.
+    // Fit a flat background (median bin) only if a real fraction of the peak
     std::vector<double> contents;
     for (int b = 1; b <= h->GetNbinsX(); b++) contents.push_back(hs->GetBinContent(b));
     std::nth_element(contents.begin(), contents.begin() + contents.size() / 2, contents.end());
-    double bkg = contents[contents.size() / 2];
-    bool useBkg = bkg > 0.05 * hs->GetBinContent(pk);
-    if (!useBkg) bkg = 0;
+    const double median = contents[contents.size() / 2];
+    seed.bkg = median > 0.05 * seed.peak ? median : 0;
 
-    double half = bkg + 0.5 * (hs->GetBinContent(pk) - bkg);
+    const double half = seed.bkg + 0.5 * (seed.peak - seed.bkg);
     int lo = pk, hi = pk;
     while (lo > 1 && hs->GetBinContent(lo - 1) > half) lo--;
     while (hi < h->GetNbinsX() && hs->GetBinContent(hi + 1) > half) hi++;
-    double sigma = std::max((h->GetBinCenter(hi) - h->GetBinCenter(lo) + bw) / 2.355, bw);
+    seed.sigma = std::max((h->GetBinCenter(hi) - h->GetBinCenter(lo) + bw) / 2.355, bw);
+    return seed;
+}
+inline std::vector<double> ValuesIn(const std::vector<double>& x, double lo, double hi){
+    std::vector<double> v;
+    for (double t : x) if (t >= lo && t <= hi) v.push_back(t);
+    return v;
+}
 
-    const double axLo = h->GetXaxis()->GetXmin(), axHi = h->GetXaxis()->GetXmax();
-    const auto inRange = [&](double a, double b){std::vector<double> v; for (double t : x) if (t >= a && t <= b) v.push_back(t); return v;};
+// Unbinned core fit: gaussian around the peak, plus flat background or 2nd gaussian if needed
+inline void FitCore(TH1* h, const std::vector<double>& x){
+    if (h->GetEntries() < 3) return;
+    const double bw = h->GetBinWidth(1), axLo = h->GetXaxis()->GetXmin(), axHi = h->GetXaxis()->GetXmax();
+    const CoreSeed seed = SeedCore(h);
+    const bool useBkg = seed.bkg > 0;
+    double mean = seed.mean, sigma = seed.sigma;
+
     // the window fits: mean and sigma are refitted on mean +- halfWin until they stop moving
     UGaussFit r; UGaussModel m; m.flat = useBkg;
     for (int i = 0; i < 4; i++){
-        const double halfWin = useBkg ? std::max(3.0 * sigma, 1.5 * bw) : std::max(2.5 * sigma, 1.5 * bw);
+        const double halfWin = std::max((useBkg ? 3.0 : 2.5) * sigma, 1.5 * bw);
         m.lo = std::max(axLo, mean - halfWin); m.hi = std::min(axHi, mean + halfWin);
-        const std::vector<double> v = inRange(m.lo, m.hi);
+        const std::vector<double> v = ValuesIn(x, m.lo, m.hi);
         if (v.size() < 5) return;
         m.pLo = {m.lo, 0.05 * bw}; m.pHi = {m.hi, m.hi - m.lo};
         std::vector<double> p0 = {mean, sigma}, step = {0.1 * sigma, 0.1 * sigma};
         if (useBkg){
-            const double gMass = (hs->GetBinContent(pk) - bkg) * sigma * std::sqrt(2.0 * TMath::Pi()) / bw, fMass = bkg * (m.hi - m.lo) / bw;
+            const double gMass = (seed.peak - seed.bkg) * sigma * std::sqrt(2.0 * TMath::Pi()) / bw, fMass = seed.bkg * (m.hi - m.lo) / bw;
             p0.push_back(std::min(0.9, std::max(0.01, fMass / (gMass + fMass)))); step.push_back(0.05);
             m.pLo.push_back(0.0); m.pHi.push_back(0.95);
         }
@@ -958,108 +895,96 @@ inline void FitCore(TH1* h, const std::vector<double>& x){
         if (settled) break;
     }
     TF1* g = AddGausCurve(h, useBkg ? "fCoreBkg" : "fGaus", r, m);
-    if (!useBkg){
-        AddFitEquation(h, {kGausEq, "unbinned fit"});
-        DrawFitTails(h, g);
-        return;
-    }
-    // A flat background cannot take up shoulders around the core, so the window fit pushes it up to the shoulder level.
-    // When the fit is poor, refit the whole range with a second, wider gaussian for the shoulders: the flat part is then
-    // set by the far wings, and the narrow gaussian stays the core (Constant, Mean, Sigma).
-    if (CurveChi2PerNdf(h, g, 4) > 3){
+    // Poor fit: refit the full range with a second wider gaussian for the shoulders
+    bool twoGaus = false;
+    if (useBkg && CurveChi2PerNdf(h, g, 4) > 3){
         const double mm = r.p[0], s = std::fabs(r.p[1]), fb0 = r.p[2], range = axHi - axLo;
         UGaussModel m2; m2.lo = axLo; m2.hi = axHi; m2.nGaus = 2; m2.flat = true;
         m2.pLo = {axLo, bw, mm - 4 * s, 1.5 * s, 0.0, 0.0}; m2.pHi = {axHi, 2 * s, mm + 4 * s, 0.5 * range, 1.0, 0.95};
-        const UGaussFit r2 = FitUGaus(inRange(axLo, axHi), m2, {mm, s, mm, 4 * s, 0.3, 0.3 * fb0}, {0.1 * s, 0.1 * s, s, 0.3 * s, 0.05, 0.02});
+        const UGaussFit r2 = FitUGaus(ValuesIn(x, axLo, axHi), m2, {mm, s, mm, 4 * s, 0.3, 0.3 * fb0}, {0.1 * s, 0.1 * s, s, 0.3 * s, 0.05, 0.02});
         if (r2.ok){
             h->GetListOfFunctions()->Remove(g); delete g;
             g = AddGausCurve(h, "fCore2Bkg", r2, m2);
+            twoGaus = true;
         }
     }
-    if (std::string(g->GetName()) == "fCore2Bkg")
-        AddFitEquation(h, {kGausEq, "+ Constant2 #times exp(-(x - Mean2)^{2} / 2 Sigma2^{2})", "+ Background", "unbinned fit"});
-    else
-        AddFitEquation(h, {kGausEq, "+ Background", "unbinned fit"});
+    std::vector<std::string> eq = {kGausEq};
+    if (twoGaus) eq.push_back("+ Constant2 #times exp(-(x - Mean2)^{2} / 2 Sigma2^{2})");
+    if (useBkg) eq.push_back("+ Background");
+    eq.push_back("unbinned fit");
+    AddFitEquation(h, eq);
     DrawFitTails(h, g);
 }
 
-// The first line of a stats box is the histogram's name: "Fit results" when h has a fit function, else what (or "Statistics").
-// Set it with h->SetName right before the canvas is painted and saved, and put the old name back after, so Draw ">>name" and gDirectory->Get still find h.
-// RECONPHIBL_ESTNEU sits on the block grid: tracks along the x axis pile up at exactly 0 (a spike in the first phi bin). Every fit of the RECONPHIBL_ESTNEU
-// (the block phi fits) only uses the protons with phi from kBlockPhiLo to kBlockPhiHi degrees, and says so on its plot.
-constexpr double kBlockPhiLo = 0, kBlockPhiHi = 360; // the fit range, the protons with phi exactly 0 or exactly 360 are left out (the spike on the block grid)
-// Round 3 also left out exactly 180 (a grid spike with cos = -1); undone on the user's request, 180 is kept again. Only exactly 0 and 360 are left out (within 1e-9 degrees).
+// Stats box title is the histogram name: set it just before painting, restore after
+// Block phi fits use only phi in [kBlockPhiLo, kBlockPhiHi] (spike at 0 on the block grid)
+constexpr double kBlockPhiLo = 0, kBlockPhiHi = 360; // exact 0 and 360 are dropped (block grid spike)
 inline bool BlockPhiKept(double ph){
     return ph > kBlockPhiLo && ph < kBlockPhiHi && std::fabs(ph) > 1e-9 && std::fabs(ph - 360.0) > 1e-9;
 }
-inline const char* BlockPhiNote(){return "block phi fit: 0 to 360 deg, protons at exactly 0 or 360 left out (the spike)";}
 
 inline std::string StatsTitle(TH1* h, const std::string& what = ""){
     for (TObject* o : *h->GetListOfFunctions()) if (dynamic_cast<TF1*>(o)) return "Fit results";
     return what.empty() ? "Statistics" : what;
 }
 
-// Appends the fit of h (first fit function on it) to fit_values.csv in the folder of plotPath. The first write to a
-// file in a run truncates it, so reruns do not pile up.
+// Append csv next to plotPath (nullptr on failure); first write per run truncates and adds header
+inline FILE* OpenPlotCsv(const std::string& plotPath, const std::string& name, const std::string& header, std::set<std::string>& started){
+    const std::string file = std::string(gSystem->GetDirName(plotPath.c_str())) + "/" + name;
+    FILE* out = fopen(file.c_str(), started.insert(file).second ? "w" : "a");
+    if (out && started.insert(file + "#header").second) fprintf(out, "%s\n", header.c_str());
+    return out;
+}
+
+// Appends the fit of h (first fit function on it) to fit_values.csv in the folder of plotPath.
 inline void WriteFitValues(TH1* h, const std::string& plotPath, std::set<std::string>& started){
     TF1* f = nullptr;
     for (TObject* o : *h->GetListOfFunctions()) {
         if ((f = dynamic_cast<TF1*>(o))) break;
     }
     if (!f) return;
-    const std::string csv = std::string(gSystem->GetDirName(plotPath.c_str())) + "/fit_values.csv";
-    FILE* outCsv = fopen(csv.c_str(), started.insert(csv).second ? "w" : "a");
-    if (!outCsv) return;
-    if (started.insert(csv + "#header").second) fprintf(outCsv, "plot,function,entries,chi2,ndf,parameter,value,error\n");
+    FILE* out = OpenPlotCsv(plotPath, "fit_values.csv", "plot,function,entries,chi2,ndf,parameter,value,error", started);
+    if (!out) return;
     for (int i = 0; i < f->GetNpar(); i++) {
-        fprintf(outCsv, "%s,%s,%.0f,%.6g,%d,%s,%.8g,%.4g\n", gSystem->BaseName(plotPath.c_str()), f->GetName(), h->GetEntries(), f->GetChisquare(), f->GetNDF(), f->GetParName(i), f->GetParameter(i), f->GetParError(i));
+        fprintf(out, "%s,%s,%.0f,%.6g,%d,%s,%.8g,%.4g\n", gSystem->BaseName(plotPath.c_str()), f->GetName(), h->GetEntries(), f->GetChisquare(), f->GetNDF(), f->GetParName(i), f->GetParameter(i), f->GetParError(i));
     }
-    fclose(outCsv);
+    fclose(out);
 }
 
-// Appends entries, mean and standard deviation of h (x, and y too for 2D histograms) to stats.csv in the folder of
-// plotPath. Same truncate-on-first-write rule as WriteFitValues.
+// Append entries, mean, std dev of h to stats.csv next to plotPath
 inline void WriteHistStats(TH1* h, const std::string& plotPath, std::set<std::string>& started){
-    const std::string file = std::string(gSystem->GetDirName(plotPath.c_str())) + "/stats.csv";
-    FILE* out = fopen(file.c_str(), started.insert(file).second ? "w" : "a");
+    FILE* out = OpenPlotCsv(plotPath, "stats.csv", "plot,entries,mean,sd,mean_y,sd_y", started);
     if (!out) return;
-    if (started.insert(file + "#header").second) fprintf(out, "plot,entries,mean,sd,mean_y,sd_y\n");
     fprintf(out, "%s,%.0f,%.8g,%.8g", gSystem->BaseName(plotPath.c_str()), h->GetEntries(), h->GetMean(1), h->GetStdDev(1));
     if (h->GetDimension() == 2) fprintf(out, ",%.8g,%.8g\n", h->GetMean(2), h->GetStdDev(2));
     else fprintf(out, ",,\n");
     fclose(out);
 }
 
-// Appends one row (the numbers drawn on a graph, not a histogram) to stats.csv in the folder of plotPath, after a header
-// row written once per file. Same truncate-on-first-write rule as WriteHistStats; header and row are comma-joined strings.
-// name: the csv in the plot's folder, for a second table with its own header next to stats.csv
+// Append one row to stats.csv (or name) next to plotPath; header written once
 inline void WriteStatsRow(const std::string& plotPath, const std::string& header, const std::string& row, std::set<std::string>& started, const std::string& name = "stats.csv"){
-    const std::string file = std::string(gSystem->GetDirName(plotPath.c_str())) + "/" + name;
-    FILE* out = fopen(file.c_str(), started.insert(file).second ? "w" : "a");
+    FILE* out = OpenPlotCsv(plotPath, name, header, started);
     if (!out) return;
-    if (started.insert(file + "#header").second) fprintf(out, "%s\n", header.c_str());
     fprintf(out, "%s\n", row.c_str());
     fclose(out);
 }
 
-// Every number worth keeping from one saved plot: stats.csv always, fit_values.csv when it has a fit.
+// stats.csv always, fit_values.csv if fitted
 inline void WritePlotNumbers(TH1* h, const std::string& plotPath, std::set<std::string>& started){
     WriteHistStats(h, plotPath, started);
     WriteFitValues(h, plotPath, started);
 }
 
-// The crop of every pdf to its content (python/crop_pdfs.py in the run folder, plot.sh runs it last
-// too): called at the end of the macros that write plots, so a single macro run leaves finished plots.
+// Crop pdfs with python/crop_pdfs.py; called at the end of plotting macros
 inline void BoxAndCropPlots(){
-    if (std::getenv("PLOT_PIPELINE")) return; // plot.sh / Plot.pbs run the crop after all lanes finished; running them here races with other lanes
-    for (const char* script : {"python/crop_pdfs.py"})
-        if (!gSystem->AccessPathName(script)) gSystem->Exec((std::string("python3 -I ") + script + " plots").c_str());
+    if (std::getenv("PLOT_PIPELINE")) return; // under plot.sh / Plot.pbs the crop runs once after all lanes, to avoid races
+    if (!gSystem->AccessPathName("python/crop_pdfs.py")) gSystem->Exec("python3 -I python/crop_pdfs.py plots");
 }
 
-// TreeColumns.h includes FitCore.h itself: include FitCore.h before TreeColumns.h, never the other way round (Columns and MakeHist are used below).
+// Include FitCore.h before TreeColumns.h, never the reverse
 #include "TreeColumns.h"
 
-// The name of the phi on the x axis, from the branch or expression that is fitted: CEPHI_NEUFRAME (true CE phi about the true neutron), RECONPHI_ESTNEU, RECONPHIBL_ESTNEU (block), or the lab phi (no neutron frame).
+// x axis phi name for the fitted branch or expression
 inline std::string PhiAxisName(const std::string& phiBranch){
     if (phiBranch.rfind("CEPhiNeu", 0) == 0) return "CEPHI_NEUFRAME";
     if (phiBranch.rfind("phiReDLab", 0) == 0) return "recon block phi about the lab z axis";
@@ -1069,74 +994,76 @@ inline std::string PhiAxisName(const std::string& phiBranch){
     if (phiBranch.find("LastPhiLab") != std::string::npos) return "CE phi about the lab z axis";
     return "Angle";
 }
-// phi histogram (50 bins) of t with the polarization fit N(phi) = N0 (1 + P A_eff cos(phi)): N0 = entries / bins (the protons that pass cut) and A_eff = sum_i N_i AP(theta_i) / N0 are fixed, only P is fitted.
-// theta_i is the own theta of each of those protons, no theta bins (AEffOfTheta, FitCore.h); thetaBranch is the theta of the plot in degrees, the CETHETA_NEUFRAME for a CEPHI_NEUFRAME and the RECONTHETA_ESTNEU for a RECONPHI_ESTNEU.
-// Used by F9_PlotReconNew.cpp.
-// notes: extra text lines under the fit formula (which frame the angles are in, which neutron).
-// range: {thetaMin, thetaMax, phiHalf} branches (degrees, degrees, rad) of the est neutron range of each proton (CalcAPandT.cpp), none for a fit with no est neutron frame. With them A_eff gets the
-// theta range error (A at the two ends, AMean) and P the phi range error (PhiRange), and the side box splits the errors of A_eff and P by source.
-// range2: the same three branches for the block grid range alone (the slope error of the block position fit, a range of its own in quadrature), only on the block fits.
-inline double gPTrue = -99; // the true P of the sim (PPValue), set by F9_PlotReconNew.cpp, for the pull on the phi fit pages; -99 = not set
-inline void PhiCosFit(TCanvas* canvas, TTree* t, const std::string& phiBranch, const std::string& thetaBranch, const std::string& cut, const std::string& name, const std::string& title, const std::string& path, const std::vector<std::string>& notes = {}, const std::string& aBranch = "", const std::vector<std::string>& range = {}, const std::vector<std::string>& range2 = {}, int color = -1, double aSmearBias = 0, int nBins = 50, const std::string& pText = "", const std::vector<std::vector<double>>* preCols = nullptr){ // pText: the P part of the second line when not empty (P with its stat and syst errors from the error budget), else P +- err of this fit // aSmearBias: the signed A_eff bias of the smeared recon theta, corrected in A_eff and P (0 none) // preCols: the columns already in memory, in the order of the expressions below (phi, theta, A if aBranch, range, range2); t and cut are not read then (t may be nullptr) // color: the histogram line, -1 the CE color // nBins: phi bins of the plot
-    canvas->Clear(); canvas->SetRightMargin(0.25); canvas->SetTopMargin(0.17);
-    TH1* h = MakeHist(name + "(" + std::to_string(nBins) + ",0,360)");
-    std::vector<double> phiAll;
-    AMean aMean; // A_eff of the protons of the fit, with its error
-    PhiRange phiRange, phiRange2; // the est neutron phi range of those protons, and the block grid one
-    double deltaPhiRel = -1; // delta_phi in the bin error bars (AddPhiBinErrors), -1 for a fit with no est neutron phi range: sqrt(N) only
-    if (h){
-        std::vector<std::string> exprs = {phiBranch, thetaBranch};
-        if (!aBranch.empty()) exprs.push_back(aBranch); // the A the model weighted each event with (LastAP), used as it is
-        const size_t iRange = exprs.size();
-        if (range.size() == 3) for (const auto& r : range) exprs.push_back(r); // est neutron range: thetaMin, thetaMax (degrees), phi half width (rad)
-        const size_t iRange2 = exprs.size();
-        if (range2.size() == 3) for (const auto& r : range2) exprs.push_back(r); // block grid range: thetaMin, thetaMax (degrees), phi half width (rad)
-        std::vector<std::vector<double>> colsOwn;
-        if (!preCols) colsOwn = Columns(t, exprs, cut); // phi, theta (degrees), A (if aBranch), range (if range), range2 (if range2)
-        const std::vector<std::vector<double>>& cols = preCols ? *preCols : colsOwn;
-        phiAll = cols[0];
-        const double apScale = ReadSettings().at("APScale"); // settings.csv from the sim, read once
-        for (size_t k = 0; k < phiAll.size(); k++){
-            h->Fill(phiAll[k]);
-            const double a = aBranch.empty() ? AEffOfTheta(cols[1][k], apScale) : cols[2][k];
-            const bool r1 = range.size() == 3 && std::isfinite(cols[iRange][k]) && std::isfinite(cols[iRange + 1][k]);
-            const bool r2 = range2.size() == 3 && std::isfinite(cols[iRange2][k]) && std::isfinite(cols[iRange2 + 1][k]);
-            aMean.Add(a, r1 ? AEffOfTheta(cols[iRange][k], apScale) : a, r1 ? AEffOfTheta(cols[iRange + 1][k], apScale) : a, r2 ? AEffOfTheta(cols[iRange2][k], apScale) : a, r2 ? AEffOfTheta(cols[iRange2 + 1][k], apScale) : a);
-            if (r1 && std::isfinite(cols[iRange + 2][k])) phiRange.Add(cols[iRange + 2][k]);
-            if (r2 && std::isfinite(cols[iRange2 + 2][k])) phiRange2.Add(cols[iRange2 + 2][k]);
-        }
-        aMean.smearBias = aSmearBias;
-        canvas->SetTopMargin(0.17); // room for the three text lines above the plot, the P line included
-        if (range.size() == 3){deltaPhiRel = phiRange.RelErr(); AddPhiBinErrors(h, deltaPhiRel);} // delta_phi: the est neutron frame phi range dilution of the protons
-        h->Draw("hist"); h->Draw("E same"); // the histogram with the fit curve, then the error bars on every phi bin: sqrt(N) with sigma_phi / D added in quadrature when the fit has a phi range
+// PhiCosFit inputs: A_eff with error, est neutron and block grid phi ranges
+struct PhiFitSums {AMean a; PhiRange range, range2;};
+// columns: phi, theta (deg), [A], [thetaMin, thetaMax (deg), phi half width (rad)] at iRange, iRange2
+inline PhiFitSums FillPhiFit(TH1* h, const std::vector<std::vector<double>>& cols, bool hasA, bool hasRange, bool hasRange2, size_t iRange, size_t iRange2){
+    PhiFitSums sums;
+    const double apScale = ReadSettings().at("APScale"); // settings.csv from the sim, read once
+    for (size_t k = 0; k < cols[0].size(); k++){
+        h->Fill(cols[0][k]);
+        const double a = hasA ? cols[2][k] : AEffOfTheta(cols[1][k], apScale);
+        const bool r1 = hasRange && std::isfinite(cols[iRange][k]) && std::isfinite(cols[iRange + 1][k]);
+        const bool r2 = hasRange2 && std::isfinite(cols[iRange2][k]) && std::isfinite(cols[iRange2 + 1][k]);
+        const auto end = [&](bool has, size_t i){return has ? AEffOfTheta(cols[i][k], apScale) : a;};
+        sums.a.Add(a, end(r1, iRange), end(r1, iRange + 1), end(r2, iRange2), end(r2, iRange2 + 1));
+        if (r1 && std::isfinite(cols[iRange + 2][k])) sums.range.Add(cols[iRange + 2][k]);
+        if (r2 && std::isfinite(cols[iRange2 + 2][k])) sums.range2.Add(cols[iRange2 + 2][k]);
     }
-    if (!h || h->GetEntries() < 10){canvas->SetRightMargin(0.30); canvas->SetTopMargin(0.1); return;}
-    canvas->SetTopMargin(0.17); // room for the three text lines above the plot, the P line included
-    const double nFit = h->GetEntries();
+    return sums;
+}
+// Text above the phi fit: formula, A_eff, P, biases, notes
+inline void DrawPhiFitText(const PFit& uf, const AMean& aMean, double pTrue, const std::string& pText, const std::vector<std::string>& notes){
+    TLatex tx; tx.SetNDC(); tx.SetTextSize(0.028);
+    tx.DrawLatex(0.13, 0.925, "Unbinned fit  N(#phi) #propto N_{0} (1 + P #upoint A_{eff} cos#phi) (every proton, no bins), N_{0} = protons / bins, fixed");
+    const PSplit err = SplitPErr(uf); // stat is the likelihood; phi dilution is corrected in P, not added as error
+    tx.DrawLatex(0.13, 0.89, Form("%s = %.4f #pm %.4f", AEffEq(), aMean.Corrected(), aMean.Err()));
+    const std::string pLine = !pText.empty() ? "#bf{" + pText + "}" : std::string(pTrue > -90 ? Form("#bf{P = %.3f #pm %.3f (stat) #pm %.3f (syst)}, pull %+.1f (total error %.3f)", uf.p, err.stat, err.syst, (uf.p - pTrue) / err.tot, err.tot) : Form("#bf{P = %.3f #pm %.3f (stat) #pm %.3f (syst)} (total error %.3f)", uf.p, err.stat, err.syst, err.tot)); // pText: the P with the error budget stat and syst from F9
+    tx.DrawLatex(0.13, 0.855, pLine.c_str());
+    tx.SetTextSize(0.026);
+    tx.DrawLatex(0.13, 0.80, BiasLine(uf).c_str()); // the biases of this P, shown apart from the +- above
+    for (size_t i = 0; i < notes.size(); i++) tx.DrawLatex(0.13, 0.766 - 0.034 * i, notes[i].c_str());
+}
+// phi histogram of t with the unbinned P fit; A_eff is the mean AP at each proton's theta
+// range, range2: thetaMin, thetaMax (deg), phiHalf (rad) branches of est neutron and block ranges
+inline double gPTrue = -99; // true P (PPValue) for the pull, -99 = not set
+inline void PhiCosFit(TCanvas* canvas, TTree* t, const std::string& phiBranch, const std::string& thetaBranch, const std::string& cut, const std::string& name, const std::string& title, const std::string& path, const std::vector<std::string>& notes = {}, const std::string& aBranch = "", const std::vector<std::string>& range = {}, const std::vector<std::string>& range2 = {}, int color = -1, double aSmearBias = 0, int nBins = 50, const std::string& pText = "", const std::vector<std::vector<double>>* preCols = nullptr){ // preCols: in-memory phi, theta, A, range, range2 (then t, cut unread); color -1: CE color
+    canvas->Clear(); canvas->SetRightMargin(0.25); canvas->SetTopMargin(0.17); // top: room for the three text lines above the plot, the P line included
+    TH1* h = MakeHist(name + "(" + std::to_string(nBins) + ",0,360)");
+    const auto restoreMargins = [&]{canvas->SetRightMargin(0.30); canvas->SetTopMargin(0.1);};
+    if (!h){restoreMargins(); return;}
+    const bool hasA = !aBranch.empty(), hasRange = range.size() == 3, hasRange2 = range2.size() == 3;
+    std::vector<std::string> exprs = {phiBranch, thetaBranch};
+    if (hasA) exprs.push_back(aBranch); // the A the model weighted each event with (LastAP), used as it is
+    const size_t iRange = exprs.size();
+    if (hasRange) exprs.insert(exprs.end(), range.begin(), range.end()); // est neutron range: thetaMin, thetaMax (degrees), phi half width (rad)
+    const size_t iRange2 = exprs.size();
+    if (hasRange2) exprs.insert(exprs.end(), range2.begin(), range2.end()); // block grid range: thetaMin, thetaMax (degrees), phi half width (rad)
+    std::vector<std::vector<double>> colsOwn;
+    if (!preCols) colsOwn = Columns(t, exprs, cut);
+    const std::vector<std::vector<double>>& cols = preCols ? *preCols : colsOwn;
+    PhiFitSums sums = FillPhiFit(h, cols, hasA, hasRange, hasRange2, iRange, iRange2);
+    sums.a.smearBias = aSmearBias;
+    if (hasRange) AddPhiBinErrors(h, sums.range.RelErr()); // phi range dilution; 0 leaves bin errors sqrt(N)
+    h->Draw("hist"); h->Draw("E same"); // draw the histogram and fit, with phi range in every bin error
+    if (h->GetEntries() < 10){restoreMargins(); return;}
+    const double nFit = h->GetEntries(), n0 = nFit / nBins;
     h->SetTitle((title + Form(", %d phi bins of %.1f deg", nBins, 360.0 / nBins) + ";" + PhiAxisName(phiBranch) + " (degrees);Count").c_str());
     h->SetLineColor(color >= 0 ? color : CbCE()); // CE protons are vermillion
-    const PFit uf = UnbinnedP(phiAll, aMean, kBlockPhiLo, kBlockPhiHi, nullptr, true, range.size() == 3 ? &phiRange : nullptr, range2.size() == 3 ? &phiRange2 : nullptr); // unbinned fit of every proton's phi (FitCore.h), A fixed to A_eff
-    TF1& fit = *AddUnbinnedFit(h, "fPhiCos", uf, aMean.Corrected(), aMean.Err(), true);
-    fit.SetParameter(0, nFit / nBins);
+    const PFit uf = UnbinnedP(cols[0], sums.a, kBlockPhiLo, kBlockPhiHi, nullptr, true, hasRange ? &sums.range : nullptr, hasRange2 ? &sums.range2 : nullptr); // unbinned fit of every proton's phi, A fixed to A_eff
+    TF1& fit = *AddUnbinnedFit(h, "fPhiCos", uf, sums.a.Corrected(), sums.a.Err(), true);
+    fit.SetParameter(0, n0);
     fit.SetLineColor(kBlack);
-    {TLine* meanLine = new TLine(0, nFit / nBins, 360, nFit / nBins); meanLine->SetLineStyle(3); meanLine->SetLineWidth(2); meanLine->SetLineColor(kBlack); h->GetListOfFunctions()->Add(meanLine);} // dotted line at the mean bin content (N0), the cosine swings around it
+    TLine* meanLine = new TLine(0, n0, 360, n0); // dotted line at the mean bin content (N0), the cosine swings around it
+    meanLine->SetLineStyle(3); meanLine->SetLineWidth(2); meanLine->SetLineColor(kBlack);
+    h->GetListOfFunctions()->Add(meanLine);
     double yTop = 0; for (int b = 1; b <= h->GetNbinsX(); b++) yTop = std::max(yTop, h->GetBinContent(b) + h->GetBinError(b)); // the highest error bar, so none runs past the frame
     h->SetMinimum(0); h->SetMaximum(1.1 * yTop);
     h->SetName("Fit results"); // the first line of the stats box is the histogram name
     canvas->Update();
     if (auto* st = (TPaveStats*)h->FindObject("stats")){st->SetX1NDC(0.76); st->SetX2NDC(0.995); st->SetY1NDC(0.55); st->SetY2NDC(0.83);}
-    TLatex tx; tx.SetNDC(); tx.SetTextSize(0.028);
-    tx.DrawLatex(0.13, 0.925, "Unbinned fit  N(#phi) #propto N_{0} (1 + P #upoint A_{eff} cos#phi) (every proton, no bins), N_{0} = protons / bins, fixed");
-    const double pStat = uf.errFit; // statistics: the likelihood (the spread of AP over the tracks is not a random error, A_eff is exact for these tracks)
-    const double pSyst = SplitPErr(uf).syst; // one function (SplitPErr) for the page, scan_stats.csv and the budget; the phi dilution is corrected in P, not added as an error
-    const double pTot = SplitPErr(uf).tot;
-    tx.DrawLatex(0.13, 0.89, Form("%s = %.4f #pm %.4f", AEffEq(), aMean.Corrected(), aMean.Err()));
-    const std::string pLine = !pText.empty() ? "#bf{" + pText + "}" : std::string(gPTrue > -90 ? Form("#bf{P = %.3f #pm %.3f (stat) #pm %.3f (syst)}, pull %+.1f (total error %.3f)", uf.p, pStat, pSyst, (uf.p - gPTrue) / pTot, pTot) : Form("#bf{P = %.3f #pm %.3f (stat) #pm %.3f (syst)} (total error %.3f)", uf.p, pStat, pSyst, pTot)); // pText: the P with the error budget stat and syst from F9
-    tx.DrawLatex(0.13, 0.855, pLine.c_str());
-    tx.SetTextSize(0.026);
-    tx.DrawLatex(0.13, 0.80, BiasLine(uf).c_str()); // the biases of this P, shown apart from the +- above
-    for (size_t i = 0; i < notes.size(); i++) tx.DrawLatex(0.13, 0.766 - 0.034 * i, notes[i].c_str());
+    DrawPhiFitText(uf, sums.a, gPTrue, pText, notes);
     canvas->Modified(); canvas->Update();
     canvas->SaveAs(path.c_str());
-    canvas->SetRightMargin(0.30); canvas->SetTopMargin(0.1);
+    restoreMargins();
 }

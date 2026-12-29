@@ -21,39 +21,34 @@
 #include <tuple>
 #include "CutFiles.h"
 
-// Every cut file the plot macros read, in one macro, as a part (CutPlots("<part>")):
-//   events   cuts/cut_*.root from the sim output (CutEvents), run_all.sh runs it after ReconAngleAll
-//   count    the CE counts per block and tracker plane (CountCE), after events
+// CutPlots("events"): cuts/cut_*.root from the sim output, after ReconAngleAll
+// CutPlots("count"): CE counts per block and tracker plane, after "events"
 
 
-// ===== CutEvents (part "events", run after ReconAngleAll) =====
+// CutEvents (part "events")
 void CutEvents(){
     ROOT::EnableImplicitMT(NThreads());
     
-    TChain *events = new TChain("ParticleInfo");
-    TChain *ChargeExchange = new TChain("ChargeExchange_values");
-    
-    TString filename = "output0_t*.root";
-    events->Add(filename);
-    ChargeExchange->Add(filename);
-    
-    // (fEvent, TrackID) of every carbon-block CE, read on all threads as one key so the pairs stay together.
-    // TChain::Draw + GetV1 kept only part of them (SetEstimate(-1) on a wildcard TChain): a cut file came out with 1 row.
-    ROOT::RDataFrame dfCESel(*ChargeExchange);
+    TChain events("ParticleInfo");
+    TChain ChargeExchange("ChargeExchange_values");
+    events.Add("output0_t*.root");
+    ChargeExchange.Add("output0_t*.root");
+
+    // CE (fEvent, TrackID) read as one key; TChain::Draw + GetV1 kept only part of them
+    ROOT::RDataFrame dfCESel(ChargeExchange);
     auto keys = dfCESel.Filter(CarbonCeCut())
         .Define("ceKey", [](int ev, int id){return ((long long)ev << 32) | (unsigned int)id;}, {"fEvent", "TrackID"})
         .Take<long long>("ceKey");
-    // cut_CEall (every CE of the sim) is a Snapshot of the same tree: booked lazily here so one RunGraphs pass over ChargeExchange_values makes the keys and the file (the file is closed again before stage 3 reads it)
-    const std::string ceTreeName = ChargeExchange->GetName();
+    // cut_CEall is booked here so one RunGraphs pass makes keys and file
+    const std::string ceTreeName = ChargeExchange.GetName();
     {
         ROOT::RDF::RSnapshotOptions lazyAll; SetZlib6(lazyAll); lazyAll.fLazy = true; // zlib level 6 like the sim output (7run.cc)
-        auto ceAllSnap = ROOT::RDataFrame(*ChargeExchange).Snapshot(ceTreeName, "cuts/cut_CEall.root", "", lazyAll);
+        auto ceAllSnap = ROOT::RDataFrame(ChargeExchange).Snapshot(ceTreeName, "cuts/cut_CEall.root", "", lazyAll);
         std::vector<ROOT::RDF::RResultHandle> handles0{keys, ceAllSnap};
         ROOT::RDF::RunGraphs(handles0);
     }
 
-    // Lookup tables instead of one huge "a || b || ..." string per cut: those strings were JIT-compiled by cling
-    // (serial, slow) and tested term by term for every entry.
+    // lookup tables: a long string cut is slow to JIT and test
     std::unordered_map<int, std::vector<int>> ceTracksInEvent;
     std::unordered_set<long long> ceEventParent;
     for (long long k : *keys){
@@ -67,17 +62,13 @@ void CutEvents(){
     // track is a child of a charge exchange track in this event
     auto isParent = [&](int ev, int parent){return ceEventParent.count(((long long)ev << 32) | (unsigned int)parent) > 0;};
 
-    ROOT::RDataFrame df(*events);
+    ROOT::RDataFrame df(events);
 
-    // The cuts chain off each other (see CutFiles.h): the big sim output is read once, in stage 1, for the two base files; the other cut is a filter of the small cut_CE.
-    //   stage 1 (sim output):  cut_CE (events with a carbon CE); cut_CEall (every CE) is written with the CE keys above
-    //   stage 2 (cut_CE):      cut_ParentTracker (the protons that are children of a carbon CE track, at the first tracker)
-    //   stage 3 (cut_CEall):   the carbon CE rows, added as the second tree (UPDATE) of cut_CE
-    // Each stage is lazy: all the cuts of a stage are written in one pass over their input. The result handles own the open output files, so they are cleared (files closed)
-    // before the next stage reads those files; left open, cut_CE.root came out without ChargeExchange_values.
-    ROOT::RDF::RSnapshotOptions lazy; SetZlib6(lazy); // zlib level 6 like the sim output (7run.cc), ROOT default is level 1
+    // Stages chain: sim -> cut_CE, cut_CEall; cut_CE -> cut_ParentTracker
+    // Result handles keep files open: clear them before the next stage reads (else trees go missing)
+    ROOT::RDF::RSnapshotOptions lazy; SetZlib6(lazy); // zlib level 6 like the sim output
     lazy.fLazy = true;
-    const std::string pInfo = events->GetName(), ceTree = ChargeExchange->GetName();
+    const std::string pInfo = events.GetName(), ceTree = ChargeExchange.GetName();
 
     {
         std::vector<ROOT::RDF::RResultHandle> handles;
@@ -91,39 +82,119 @@ void CutEvents(){
         handles.emplace_back(children.Filter("boundaryType == 0 && pdg == 2212").Snapshot(pInfo, "cuts/cut_ParentTracker.root", "", lazy));
         ROOT::RDF::RunGraphs(handles);
     }
-    ROOT::RDF::RSnapshotOptions update; SetZlib6(update); // zlib level 6 like the sim output (7run.cc), ROOT default is level 1
+    ROOT::RDF::RSnapshotOptions update; SetZlib6(update); // zlib level 6 like the sim output
     update.fMode = "UPDATE";
     ROOT::RDataFrame dfCEallRows(ceTree, "cuts/cut_CEall.root");
-    dfCEallRows.Filter(CarbonCeCut()).Snapshot(ceTree, "cuts/cut_CE.root", "", update); // the carbon-block CE rows, beside ParticleInfo
+    dfCEallRows.Filter(CarbonCeCut()).Snapshot(ceTree, "cuts/cut_CE.root", "", update); // carbon-block CE rows, beside ParticleInfo
 }
 
-// ===== CountCE (part "count", run after events) =====
+// CountCE (part "count")
+
+// CE proton tracker hits (boundaryType 0) and detector entries (boundaryType 2)
+struct ProtonHits {
+    std::map<std::tuple<long,long,long>, std::array<double,4>> tracker;
+    std::map<std::pair<long,long>, std::array<double,4>> detector;
+};
+
+// (event, track id) of every carbon-block CE
+static std::set<std::pair<long,long>> ReadCeKeys(TTree* ceCarbon){
+    // per-thread-slot containers merged afterwards, so no global lock
+    ROOT::RDataFrame dfCE(*ceCarbon);
+    std::vector<std::set<std::pair<long,long>>> slotKeys(dfCE.GetNSlots());
+    dfCE.ForeachSlot([&](unsigned slot, Int_t ev, Int_t trk){slotKeys[slot].insert({ev, trk});}, {"fEvent", "TrackID"});
+    std::set<std::pair<long,long>> ceKeys;
+    for (auto &k : slotKeys) ceKeys.insert(k.begin(), k.end());
+    return ceKeys;
+}
+
+// One pass over ParticleInfo, nothing big held in memory
+static ProtonHits ReadProtonHits(TTree* info, const std::set<std::pair<long,long>>& ceKeys){
+    // per-thread containers, merged after the pass
+    std::vector<ProtonHits> locals(std::max(1u, ROOT::GetThreadPoolSize()));
+    ROOT::RDataFrame(*info).ForeachSlot([&](unsigned slot, Int_t ev, Int_t parent, Int_t pdg, Int_t bt,
+                                            Double_t fx, Double_t fy, Double_t fz, Double_t fdx, Double_t fdy){
+        ProtonHits &l = locals[slot];
+        if (pdg != 2212 || !ceKeys.count({ev, parent})) return;
+        if (bt == 0) l.tracker[{ev, parent, std::lround(fz)}] = {fx, fy, fdx, fdy};
+        else if (bt == 2) l.detector[{ev, parent}] = {fx, fy, fdx, fdy};
+    }, {"fEvent", "ParentID", "pdg", "boundaryType", "fX", "fY", "fZ", "fDx", "fDy"});
+
+    ProtonHits hits;
+    for (auto &l : locals) {
+        hits.tracker.insert(l.tracker.begin(), l.tracker.end());
+        for (auto &kv : l.detector) hits.detector[kv.first] = kv.second;
+    }
+    return hits;
+}
+
+// tree Block<b+1>: CE of carbon block [lo, hi] and where their protons reach
+static void WriteBlockTree(TTree* ceCarbon, const ProtonHits& hits, size_t b, double lo, double hi,
+                           const std::vector<std::pair<long,long>>& planes, const std::vector<std::string>& ceBranches, const TString& outname){
+    TString sel = Form("fZ>=%.6f && fZ<=%.6f", lo - 1.0, hi + 1.0); // the carbon atoms of CarbonCeCut are already applied (cut_CE.root)
+
+    // CE protons (daughters of the CE track) that reach the first tracker past this block
+    auto next = std::find_if(planes.begin(), planes.end(),
+                             [&](const std::pair<long,long> &pl){ return pl.first > hi; });
+    bool hasNext = next != planes.end();
+    const long nextLo = hasNext ? next->first : 0, nextHi = hasNext ? next->second : 0;
+
+    // per CE: next tracker reached, x, y, block x, y; then the same for the detector
+    auto perCE = [&](Int_t evI, Int_t parentI){
+        const long ev = evI, parent = parentI;
+        std::array<double,10> r = {0,0,0,0,0,0,0,0,0,0};
+        if (hasNext) {
+            auto hit = hits.tracker.lower_bound({ev, parent, nextLo});
+            if (hit != hits.tracker.end() && std::get<0>(hit->first) == ev && std::get<1>(hit->first) == parent && std::get<2>(hit->first) <= nextHi) {
+                r[0] = 1; r[1] = hit->second[0]; r[2] = hit->second[1]; r[3] = hit->second[2]; r[4] = hit->second[3];
+            }
+        }
+        auto det = hits.detector.find({ev, parent});
+        if (r[0] && det != hits.detector.end()) {
+            r[5] = 1; r[6] = det->second[0]; r[7] = det->second[1]; r[8] = det->second[2]; r[9] = det->second[3];
+        }
+        return r;
+    };
+    ROOT::RDF::RNode df = ROOT::RDataFrame(*ceCarbon).Filter(sel.Data(), "block z window");
+    df = df.Define("ceRow", perCE, {"fEvent", "TrackID"})
+           .Define("reachedNextTracker", [](const std::array<double,10> &r){return (Int_t)r[0];}, {"ceRow"})
+           .Define("reachedDetector", [](const std::array<double,10> &r){return (Int_t)r[5];}, {"ceRow"});
+    std::vector<std::string> cols = ceBranches;
+    cols.push_back("reachedNextTracker");
+    // the double columns of ceRow, one Define each
+    const auto addCol = [&](const char *name, int idx){
+        df = df.Define(name, [idx](const std::array<double,10> &r){return r[idx];}, {"ceRow"});
+        cols.push_back(name);
+    };
+    addCol("trackerX", 1); addCol("trackerY", 2); addCol("trackerDX", 3); addCol("trackerDY", 4);
+    addCol("detectorDX", 8); addCol("detectorDY", 9); addCol("detectorX", 6); addCol("detectorY", 7);
+    cols.push_back("reachedDetector");
+    ROOT::RDF::RSnapshotOptions opts; SetZlib6(opts); // zlib level 6 like the sim output
+    opts.fMode = b == 0 ? "RECREATE" : "UPDATE";
+    df.Snapshot(Form("Block%zu", b + 1), outname.Data(), cols, opts);
+    TFile f(outname, "UPDATE");
+    if (auto *t = (TTree*)f.Get(Form("Block%zu", b + 1))) {
+        t->SetTitle(Form("CE in block %zu, z %.0f to %.0f mm", b + 1, lo, hi));
+        t->Write("", TObject::kOverwrite);
+    }
+}
+
 void CountCE(){
     const TString outname = "cuts/cut_blocks.root";
 
     ROOT::EnableImplicitMT(NThreads());
 
-    // every carbon-block CE: cuts/cut_CE.root (CarbonCeCut, CutFiles.h), so every row passes. Pass 1 needs no filter, the block copies below only the z window.
+    // cut_CE.root already applies CarbonCeCut, so blocks only need the z window
     TTree* ceCarbon = OpenCut("cuts/cut_CE.root", "ChargeExchange_values");
     if (!ceCarbon){Error("CountCE", "no cuts/cut_CE.root (run CutPlots.cpp (events))"); return;}
-    // the CE protons (children of a carbon CE track) are rows of the events that have a carbon CE: ParticleInfo of cut_CE.root, not the sim output
+    // CE protons come from ParticleInfo of cut_CE.root
     TTree* info = OpenCut("cuts/cut_CE.root", "ParticleInfo");
     if (!info){Error("CountCE", "no ParticleInfo in cuts/cut_CE.root (run CutPlots.cpp (events))"); return;}
     if (ceCarbon->GetEntries() == 0 || info->GetEntries() == 0) return;
 
-    // (event, track id) of every carbon-block CE
-    std::set<std::pair<long,long>> ceKeys;
-    {
-        // per-thread-slot containers merged afterwards, so no global lock
-        ROOT::RDataFrame dfCE(*ceCarbon);
-        std::vector<std::set<std::pair<long,long>>> slotKeys(dfCE.GetNSlots());
-        dfCE.ForeachSlot([&](unsigned slot, Int_t ev, Int_t trk){slotKeys[slot].insert({ev, trk});}, {"fEvent", "TrackID"});
-        for (auto &k : slotKeys) ceKeys.insert(k.begin(), k.end());
-    }
+    const std::set<std::pair<long,long>> ceKeys = ReadCeKeys(ceCarbon);
     if (ceKeys.empty()) return;
 
-    // The block and tracker z come from the geometry in settings.csv (2construction.cc): carbon blocks evenly spread from z = 0 to the ZDC face, a tracker plane either side of each block (none in front of the first) and one in front of the ZDC, each a gap dz from the block or ZDC edge
-    // plus nAdditionalTrackers extra planes in each gap behind a block (StackZ, FitCore.h). A carbon block is CarbonThickness thick, a tracker plane detectorThickness (500 um).
+    // block and tracker z (mm) from settings.csv geometry (StackZ, FitCore.h)
     const auto st = ReadSettings();
     const double carbonMm = st.at("CarbonThickness") * 1000.0, detectorMm = 0.5;
     const StackLayout stack = StackZ(st);
@@ -132,90 +203,16 @@ void CountCE(){
     for (const double zc : stack.planeZ) planes.push_back({std::lround(zc - detectorMm / 2), std::lround(zc + detectorMm / 2)});
     for (const double zc : stack.blockZ) blocks.push_back({zc - carbonMm / 2, zc + carbonMm / 2});
 
-    // One pass over ParticleInfo, nothing big held in memory:
-    //  - tracker hits (entry rows, boundaryType 0) and detector entries (boundaryType 2) of CE protons only
-    //    (event, parent track id) -> tracker z / detector (x, y)
-    std::map<std::tuple<long,long,long>, std::array<double,4>> protonHits; // (event, parent, tracker z) -> (x, y, block x, block y)
-    std::map<std::pair<long,long>, std::array<double,4>> protonDetectorHits;
-    {
-        // each thread fills its own containers (no lock per row), merged after the pass
-        struct Local {
-            std::map<std::tuple<long,long,long>, std::array<double,4>> protonHits; // (event, parent, tracker z) -> (x, y, block x, block y)
-            std::map<std::pair<long,long>, std::array<double,4>> protonDetectorHits;
-        };
-        std::vector<Local> locals(std::max(1u, ROOT::GetThreadPoolSize()));
-        ROOT::RDataFrame(*info).ForeachSlot([&](unsigned slot, Int_t ev, Int_t parent, Int_t pdg, Int_t bt,
-                                                Double_t fx, Double_t fy, Double_t fz, Double_t fdx, Double_t fdy){
-            Local &l = locals[slot];
-            if (pdg != 2212 || !ceKeys.count({ev, parent})) return;
-            if (bt == 0) l.protonHits[{ev, parent, std::lround(fz)}] = {fx, fy, fdx, fdy};
-            else if (bt == 2) l.protonDetectorHits[{ev, parent}] = {fx, fy, fdx, fdy};
-        }, {"fEvent", "ParentID", "pdg", "boundaryType", "fX", "fY", "fZ", "fDx", "fDy"});
+    const ProtonHits hits = ReadProtonHits(info, ceKeys);
 
-        for (auto &l : locals) {
-            protonHits.insert(l.protonHits.begin(), l.protonHits.end());
-            for (auto &kv : l.protonDetectorHits) protonDetectorHits[kv.first] = kv.second;
-        }
-    }
-
-    //out file: every block tree is one multithreaded RDataFrame pass over cut_CE.root (selection, the per-CE columns below, Snapshot); the row order of a block tree is not the entry order
+    // one MT RDataFrame pass per block tree; row order is not entry order
     gSystem->Unlink(outname);
     std::vector<std::string> ceBranches;
     for (auto *br : *ceCarbon->GetListOfBranches()) ceBranches.push_back(br->GetName());
-    for (size_t b = 0; b < blocks.size(); b++) {
-        const double lo = blocks[b].first, hi = blocks[b].second;
-        TString sel = Form("fZ>=%.6f && fZ<=%.6f", lo - 1.0, hi + 1.0); // the carbon atoms of CarbonCeCut are already applied (cut_CE.root)
-
-        // CE protons (daughters of the CE track) that reach the first tracker past this block
-        auto next = std::find_if(planes.begin(), planes.end(),
-                                 [&](const std::pair<long,long> &pl){ return pl.first > hi; });
-        bool hasNext = next != planes.end();
-        const long nextLo = hasNext ? next->first : 0, nextHi = hasNext ? next->second : 0;
-
-        // per CE: {reachedNextTracker, trackerX, trackerY, trackerDX, trackerDY, reachedDetector, detectorX, detectorY, detectorDX, detectorDY}
-        auto perCE = [&](Int_t evI, Int_t parentI){
-            const long ev = evI, parent = parentI;
-            std::array<double,10> r = {0,0,0,0,0,0,0,0,0,0};
-            if (hasNext) {
-                auto hit = protonHits.lower_bound({ev, parent, nextLo});
-                if (hit != protonHits.end() && std::get<0>(hit->first) == ev && std::get<1>(hit->first) == parent && std::get<2>(hit->first) <= nextHi) {
-                    r[0] = 1; r[1] = hit->second[0]; r[2] = hit->second[1]; r[3] = hit->second[2]; r[4] = hit->second[3];
-                }
-            }
-            auto det = protonDetectorHits.find({ev, parent});
-            if (r[0] && det != protonDetectorHits.end()) {
-                r[5] = 1; r[6] = det->second[0]; r[7] = det->second[1]; r[8] = det->second[2]; r[9] = det->second[3];
-            }
-            return r;
-        };
-        ROOT::RDF::RNode df = ROOT::RDataFrame(*ceCarbon).Filter(sel.Data(), "block z window");
-        df = df.Define("ceRow", perCE, {"fEvent", "TrackID"})
-               .Define("reachedNextTracker", [](const std::array<double,10> &r){return (Int_t)r[0];}, {"ceRow"})
-               .Define("reachedDetector", [](const std::array<double,10> &r){return (Int_t)r[5];}, {"ceRow"});
-        std::vector<std::string> cols = ceBranches;
-        cols.push_back("reachedNextTracker");
-        // the double columns of ceRow, one Define each
-        const auto addCol = [&](const char *name, int idx){
-            df = df.Define(name, [idx](const std::array<double,10> &r){return r[idx];}, {"ceRow"});
-            cols.push_back(name);
-        };
-        addCol("trackerX", 1); addCol("trackerY", 2); addCol("trackerDX", 3); addCol("trackerDY", 4);
-        addCol("detectorDX", 8); addCol("detectorDY", 9); addCol("detectorX", 6); addCol("detectorY", 7);
-        cols.push_back("reachedDetector");
-        ROOT::RDF::RSnapshotOptions opts; SetZlib6(opts); // zlib level 6 like the sim output (7run.cc), ROOT default is level 1
-        opts.fMode = b == 0 ? "RECREATE" : "UPDATE";
-        df.Snapshot(Form("Block%zu", b + 1), outname.Data(), cols, opts);
-        {
-            TFile f(outname, "UPDATE");
-            if (auto *t = (TTree*)f.Get(Form("Block%zu", b + 1))) {
-                t->SetTitle(Form("CE in block %zu, z %.0f to %.0f mm", b + 1, lo, hi));
-                t->Write("", TObject::kOverwrite);
-            }
-        }
-    }
+    for (size_t b = 0; b < blocks.size(); b++) WriteBlockTree(ceCarbon, hits, b, blocks[b].first, blocks[b].second, planes, ceBranches, outname);
 }
 
-void CutPlots(const char* partArg = ""){ // a const char*: calling a macro with a std::string argument fails on the Mac cling (Failed to materialize symbols)
+void CutPlots(const char* partArg = ""){ // const char*: a std::string macro argument fails on the Mac cling
     const std::string part = partArg;
     if (part == "events"){CutEvents(); return;} // the cut files of the sim output, after ReconAngleAll in run_all.sh
     if (part == "count"){CountCE(); return;} // the CE counts per block, after CutEvents

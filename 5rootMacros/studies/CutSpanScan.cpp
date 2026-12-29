@@ -10,8 +10,8 @@
 #include <string>
 #include <vector>
 
-// scratch study, run in a run folder (needs settings.csv and cuts/cut_angles_all.root): writes the argument file (default spanscan.csv) with the span (est neutron theta range, thetaRelNDMax - thetaRelNDMin, degrees)
-// distribution of the 6_megaCut recon tracks (KE 90%, theta 0 to 1 degree, 3+ planes, 1 hit per hit plane, 1 recon track) by evClass: one row per 0.00005 degree bin, columns span_lo, nCE (evClass 0), nBkg (evClass 2), nMix (evClass 1)
+// Run in a run folder: writes spanscan.csv, theta span (deg) histogram by evClass
+// of 6_megaCut tracks; 0.00005 deg bins: span_lo, nCE, nBkg, nMix
 void CutSpanScan(const char* out = "spanscan.csv"){
     ROOT::EnableImplicitMT();
     double beamKE = 0;

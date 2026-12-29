@@ -1,45 +1,38 @@
 #pragma once
-// The Plot3D values of F1_2_Plot3D.cpp, by name, from the columns of AnglesRaw (the event level ones are repeated on each track row, ReconAngleAll.cpp): no file and no map of their own.
-// The cut strings and expressions of F1_2_Plot3D.cpp say isReco(fEvent), rawVal(fEvent, k) and rawOk(fEvent, k); P3() rewrites them into the formula of slot k.
-// A row of AnglesRaw is a track of an event, so every slot is a value of the row's own track (event level ones are repeated on every track of the event).
-// Every row is a reconstructed fit, so isReco is 1.
-// Slots: 0 resRms, 1 resDRms, 2 impact, 3 impactD, 4 r2, 5 r2D, 6 nChargedParticle, 7 nZdcCharged (NaN without it), 8 resHalfRatioD, 9 thetaRelN (deg), 10 nHits, 11 thetaRelND (deg), 12 firstXD, 13 firstYD,
-// 14 and 15 RECONPHI_ESTNEU and RECONPHIBL_ESTNEU (phiRelN, phiRelND in degrees, 0 to 360), 16 recon vertex z (mm, from the block position line fit), 17 nTrackerHitsEv and 18 nTrackerTracksEv (NaN without them),
-// 19 nMaxChargedPerPlaneEv (the most charged tracks that entered one tracker plane in the event), 20 and 21 thetaRelNDMin / thetaRelNDMax (deg) and 22 phiRelNDHalf (rad): the est neutron range of the block recon proton,
-// 23 and 24 thetaRelNDBMin / thetaRelNDBMax (deg) and 25 phiRelNDBHalf (rad): the block grid range alone, 26 the average charged tracker plane hits per hit plane, nTrackerHitsEv / nPlanesHitEv (NaN without a hit plane or without the columns).
-#include <cstdio>
+// Plot3D values of F1_2_Plot3D.cpp from AnglesRaw columns; every row is a fit (isReco = 1)
+// P3() rewrites isReco/rawVal/rawOk(fEvent, k) into the formula of slot k (see switch below)
 #include <regex>
 #include <string>
 #include <unordered_map>
 
-
-// The formula of slot k, over the columns of AnglesRaw and Events. TTree::Draw and RDataFrame strings both read it (TMath::QuietNaN() and TMath::RadToDeg() are in both).
+// formula of slot k; usable by both TTree::Draw and RDataFrame
 inline std::string P3Formula(int k){
-    static constexpr const char* kDeg = "TMath::RadToDeg()";
-    static constexpr const char* kNaN = "TMath::QuietNaN()";
-    char b[256];
+    const auto deg = [](const std::string& x){return "(" + x + "*TMath::RadToDeg())";};
+    const auto azimuth = [&](const std::string& v){return deg("(" + v + "<0?" + v + "+TMath::TwoPi():" + v + ")");}; // 0 to 360
+    const auto orNaN = [](const std::string& valid, const std::string& x){return "(" + valid + "?" + x + ":TMath::QuietNaN())";};
+    const auto count = [&](const std::string& v){return orNaN(v + ">=0", v);}; // a negative count: not there
     switch (k){
         case 0: return "resRms"; case 1: return "resDRms"; case 2: return "impact"; case 3: return "impactD"; case 4: return "r2"; case 5: return "r2D";
         case 6: return "nChargedParticle";
-        case 7: snprintf(b, sizeof b, "(nZdcCharged>=0?nZdcCharged:%s)", kNaN); return b;
+        case 7: return count("nZdcCharged");
         case 8: return "resHalfRatioD";
-        case 9: snprintf(b, sizeof b, "(thetaRelN*%s)", kDeg); return b;
+        case 9: return deg("thetaRelN");
         case 10: return "nHits";
-        case 11: snprintf(b, sizeof b, "(thetaRelND*%s)", kDeg); return b;
+        case 11: return deg("thetaRelND");
         case 12: return "firstXD"; case 13: return "firstYD";
-        case 14: snprintf(b, sizeof b, "((phiRelN<0?phiRelN+TMath::TwoPi():phiRelN)*%s)", kDeg); return b;
-        case 15: snprintf(b, sizeof b, "((phiRelND<0?phiRelND+TMath::TwoPi():phiRelND)*%s)", kDeg); return b;
+        case 14: return azimuth("phiRelN");
+        case 15: return azimuth("phiRelND");
         case 16: return "z_bx_reconVertexOut";
-        case 17: snprintf(b, sizeof b, "(nTrackerHitsEv>=0?nTrackerHitsEv:%s)", kNaN); return b;
-        case 18: snprintf(b, sizeof b, "(nTrackerTracksEv>=0?nTrackerTracksEv:%s)", kNaN); return b;
-        case 19: snprintf(b, sizeof b, "(nMaxChargedPerPlaneEv>=0?nMaxChargedPerPlaneEv:%s)", kNaN); return b;
-        case 20: snprintf(b, sizeof b, "(thetaRelNDMin*%s)", kDeg); return b;
-        case 21: snprintf(b, sizeof b, "(thetaRelNDMax*%s)", kDeg); return b;
+        case 17: return count("nTrackerHitsEv");
+        case 18: return count("nTrackerTracksEv");
+        case 19: return count("nMaxChargedPerPlaneEv");
+        case 20: return deg("thetaRelNDMin");
+        case 21: return deg("thetaRelNDMax");
         case 22: return "phiRelNDHalf";
-        case 23: snprintf(b, sizeof b, "(thetaRelNDBMin*%s)", kDeg); return b;
-        case 24: snprintf(b, sizeof b, "(thetaRelNDBMax*%s)", kDeg); return b;
+        case 23: return deg("thetaRelNDBMin");
+        case 24: return deg("thetaRelNDBMax");
         case 25: return "phiRelNDBHalf";
-        case 26: snprintf(b, sizeof b, "((nPlanesHitEv>0&&nTrackerHitsEv>=0)?nTrackerHitsEv*1.0/nPlanesHitEv:%s)", kNaN); return b;
+        case 26: return orNaN("(nPlanesHitEv>0&&nTrackerHitsEv>=0)", "nTrackerHitsEv*1.0/nPlanesHitEv");
         default: return "TMath::QuietNaN()";
     }
 }

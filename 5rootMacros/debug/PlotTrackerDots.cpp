@@ -24,28 +24,15 @@
 #include "../SeedExtend.h"
 #include "../CeTracks.h"
 
-// One event of the event fit (ReconAngleAll.cpp, file cuts/cut_angles_all.root): x(z) and y(z) side by side with the carbon blocks (gray) and the tracker planes (green dashed),
-// the legend in its own column on the right, listing only what that pdf shows.
-// Every charged tracker hit of the event is drawn as its track ID (TrackerHitsAll, any particle). The hits the event fit takes (SeedExtend.h, the same call as ReconAngleAll.cpp) get a black dot
-// with the ID in black above it; the other hits are the ID in red. Look at the IDs of the dots to see whether the line follows one track or jumps between tracks.
-// The blue dashed line is the weighted line fit of ReconAngleAll.cpp through the dots (x0DOut + bxDOut z), read from AnglesRaw, not refitted. The pink line is the vertex tube
-// (tube* branches of AnglesRaw, the fit across the carbon block upstream of the first tracker hit). The black dot is the centre of the tube.
-// Two pdfs, rows top to bottom:
-//   tube_debug/event_fit_<event>_top.pdf   row 0: the full view of the hits and the fit alone, no tube, no tube centre, no est neutron line
-//                                          (in the pdf below the tube is a thick line in row 1, its width is under a pixel there)
-//   tube_debug/event_fit_<event>.pdf       row 1: the same full view with the est neutron line (black: from the beam spot x = y = z = 0 through the centre of the tube, on to the end of the row)
-//                                          row 2: the view of the tube block only (20 mm before the tube to 20 mm past it), the tube at its true width; its range follows the tube, the fit line,
-//                                          the neutron line and the used dots, not the 2+ hit particles
-// An event without a tube has the first pdf only, named event_fit_<event>.pdf. No cuts.
-// Run by hand from a run folder after ReconAngleAll.cpp; the copy steps leave debug/ out, so copy 5rootMacros/debug/ into the run folder as debug/ (the ../ includes expect the headers one folder up) or run it by its path (needs settings.csv, output0_t*.root and cuts/cut_angles_all.root).
-//   root -l -b -q 'PlotTrackerDots.cpp'          the first event with 2+ hits on a plane and 3+ planes used
-//   root -l -b -q 'PlotTrackerDots.cpp(387)'     event 387
+// One event of the event fit: x(z), y(z) with hits, fit line and vertex tube
+// Reads settings.csv, output0_t*.root, cuts/cut_angles_all.root; writes tube_debug/event_fit_*.pdf
+// root -l -b -q 'PlotTrackerDots.cpp(387)'  (no argument: first suitable event)
 void PlotTrackerDots(int event = -1){
     ROOT::EnableImplicitMT(NThreads());
     const auto s = ReadSettings();
     const StackLayout layout = StackZ(s);
     const double half = s.at("CarbonThickness") * 500.0, zdc = StackZ(s).zdcFront; // z of the ZDC front face
-    const double zStart = s.count("zdcFrontZ") && s.count("blockRegion") ? zdc - s.at("blockRegion") * 1000.0 : 0.0; // the full view starts where the block region does (the gun is at z = 0, the drift before the region is empty)
+    const double zStart = s.count("zdcFrontZ") && s.count("blockRegion") ? zdc - s.at("blockRegion") * 1000.0 : 0.0; // the full view starts at the block region (gun at z = 0)
 
     // the fit of the event: x = x0 + bx z, y = y0 + by z, and its tube
     double x0, bx, y0, by, tz0 = 0, tz1 = 0, tx0 = 0, tx1 = 0, ty0 = 0, ty1 = 0, trad = 0; int nMax, nUsed, ev, tblk = -1;
@@ -69,20 +56,20 @@ void PlotTrackerDots(int event = -1){
     const int nParts = hasTube ? 2 : 1;
 
     // every charged tracker hit of the event with its track ID, and which of them the event fit uses
-    struct Hit {double z, x, y; long id; int trk; bool ce;}; // trk: the track SeedExtend gives the hit, 0 the one the event fit uses, -1 no track
+    struct Hit {double z, x, y; long id; int trk; bool ce;}; // trk: SeedExtend track of the hit, 0 = the event fit's, -1 none
     std::vector<Hit> hits;
     {
         TChain th("TrackerHitsAll");
         th.Add("output0_t*.root");
-        const auto c = Columns(&th, {"fDx", "fDy", "fDz", "TrackID", "ParentID"}, "fEvent==" + std::to_string(event) + " && fZ < fDz"); // the hits that entered through the front face, as the finder sees them
+        const auto c = Columns(&th, {"fDx", "fDy", "fDz", "TrackID", "ParentID"}, "fEvent==" + std::to_string(event) + " && fZ < fDz"); // front face hits, as the finder sees them
         std::vector<double> hx, hy, hz; std::vector<long> hid, hpar;
-        std::map<int, std::set<int>> ceTracks; // a CE hit is a hit of a CE child proton: its ParentID is a CE neutron of the event (CeTracks.h)
+        std::map<int, std::set<int>> ceTracks; // CE hit: ParentID is a CE neutron of the event
         CarbonCeTracks(layout.blockZ, half, ceTracks, "PlotTrackerDots");
         const auto ceOfEvent = ceTracks.find(event);
         for (size_t i = 0; i < c[0].size(); i++) if (c[2][i] != 0.0){hx.push_back(c[0][i]); hy.push_back(c[1][i]); hz.push_back(c[2][i]); hid.push_back(std::lround(c[3][i])); hpar.push_back(std::lround(c[4][i]));}
         const double hitSigmaMm = 400.0 / s.at("nCols_blocks") / std::sqrt(12.0);
-        const int trackerSkip = (s.count("trackerEfficiency") && s.at("trackerEfficiency") < 1.0) ? 1 : 0; // trackers that miss hits (sim /detector/trackerEfficiency below 1): a track may pass one plane with no hit
-        // more tracks: SeedExtend again on the hits no track has taken yet, until it finds none (at most 8)
+        const int trackerSkip = (s.count("trackerEfficiency") && s.at("trackerEfficiency") < 1.0) ? 1 : 0; // inefficient trackers: a track may skip one plane
+        // SeedExtend again on remaining hits (at most 8 tracks)
         std::vector<int> trk(hz.size(), -1);
         std::vector<long> planesAll; // every plane the event has a hit on, the hits of the tracks taken off too
         for (double zz : hz) planesAll.push_back(std::lround(zz * 1000.0));
@@ -99,7 +86,7 @@ void PlotTrackerDots(int event = -1){
     if (hits.empty()){Error("PlotTrackerDots", "no tracker hits for event %d in output0_t*.root", event); return;}
     std::sort(hits.begin(), hits.end(), [](const Hit& a, const Hit& b){return a.z < b.z;});
 
-    // where the line of each track runs: back to the downstream face of the nearest carbon block upstream of its first tracker hit (the block it could have come out of), on to its last tracker hit
+    // each track line: from the block before its first hit to its last hit
     double zBack[8], zLast[8], zFirst[8];
     for (int k = 0; k < 8; k++){zFirst[k] = INFINITY; zLast[k] = -INFINITY;}
     for (const auto& h : hits) if (h.trk >= 0){zFirst[h.trk] = std::min(zFirst[h.trk], h.z); zLast[h.trk] = std::max(zLast[h.trk], h.z);}
@@ -110,8 +97,8 @@ void PlotTrackerDots(int event = -1){
         if (std::isfinite(zb)) zBack[k] = zb + half;
     }
 
-    // the z range of each row, and for the zoom row (2) the u range: one span for x and y, each centred on its own data
-    // row 2 is the tube block only: from just before the tube to just past it, so the tube at its true width is visible
+    // z range per row; the zoom row has one span for x and y
+    // row 2: the tube block only
     double zlo[3] = {zStart, zStart, tz0 - 20}, zhi[3] = {zdc, zdc, tz1 + 20}, mid[3][2] = {{0, 0}, {0, 0}, {0, 0}}, span[3] = {0, 0, 0};
     constexpr int row = 2; // only the zoom row has a span of its own
     if (hasTube) for (int a = 0; a < 2; a++){
@@ -124,7 +111,7 @@ void PlotTrackerDots(int event = -1){
     }
 
     gStyle->SetOptStat(0);
-    // the colour and marker shape of each track: track 0 (blue, like its fit line) is the one the event fit uses
+    // colour and marker per track; track 0 (blue) is the event fit's
     const int kTrkMark[8] = {20, 21, 22, 23, 33, 34, 29, 47};
     const int kTrkCol[8] = {kBlue + 1, kMagenta + 1, kCyan + 2, kOrange + 7, kViolet + 1, kGreen + 3, kAzure + 1, kPink + 1};
     gStyle->SetLineWidth(1); gStyle->SetFrameLineWidth(1);
@@ -156,14 +143,14 @@ void PlotTrackerDots(int event = -1){
             if (zoom) fr->GetXaxis()->SetNdivisions(505);
             fr->GetYaxis()->SetTitleOffset(1.2); fr->Draw("axis");
             for (double zc : layout.blockZ){
-                if (zc + half < zlo[row] || zc - half > zhi[row]) continue; // a box fully outside the z range is not clipped right in the pdf: it shows as a gray bar inside the panel
+                if (zc + half < zlo[row] || zc - half > zhi[row]) continue; // a box fully outside the z range would show as a gray bar in the pdf
                 auto b = new TBox(zc - half, lo, zc + half, hi); b->SetFillColor(kGray); b->SetLineColor(kGray); b->SetLineWidth(0); b->Draw();}
             for (double zp : layout.planeZ){
                 if (zp < zlo[row] || zp > zhi[row]) continue;
                 auto pl = new TLine(zp, lo, zp, hi); pl->SetLineColor(kGreen + 2); pl->SetLineStyle(7); pl->SetLineWidth(1); pl->Draw();
             }
             fr->Draw("axis same");
-            // the vertex tube, under the fit line and the dots: its true width in the zoom row, a thick line in the full view
+            // vertex tube: true width in the zoom row, thick line in the full view
             if (hasTube && part == 1){
                 const double u0 = a ? ty0 : tx0, u1 = a ? ty1 : tx1;
                 if (zoom){
@@ -177,7 +164,7 @@ void PlotTrackerDots(int event = -1){
             const double ui = a ? y0 : x0, bi = a ? by : bx;
             auto fl = new TGraph(2); fl->SetPoint(0, zA, ui + bi * zA); fl->SetPoint(1, zB, ui + bi * zB);
             fl->SetLineColorAlpha(kBlue + 1, 0.6); fl->SetLineStyle(1); fl->SetLineWidth(1); fl->Draw("l same");
-            // the est neutron line (not in row 0): from the beam spot (0, 0) through the tube centre, on to the end of the row
+            // est neutron line: beam spot (0, 0) through the tube centre
             if (hasTube && row >= 1){
                 const double nSlope = ((a ? ty0 + ty1 : tx0 + tx1)) / (tz0 + tz1), zs = std::max(zlo[row], 0.0);
                 auto nl = new TGraph(2); nl->SetPoint(0, zs, nSlope * zs); nl->SetPoint(1, zhi[row], nSlope * zhi[row]);
@@ -188,8 +175,7 @@ void PlotTrackerDots(int event = -1){
                 auto cd = new TGraph(1); cd->SetPoint(0, 0.5 * (tz0 + tz1), 0.5 * (a ? ty0 + ty1 : tx0 + tx1));
                 cd->SetMarkerStyle(20); cd->SetMarkerColor(kBlack); cd->SetMarkerSize(zoom ? 1.4 : 0.9); cd->Draw("p same");
             }
-            // the hits: a hit of a track is a dot with its track ID in the colour of that track, any other hit is its ID in red. Each track other than 0 is joined by a thin line
-            // through its hits (track 0 has the fit line).
+            // hits of a track: dot and ID in its colour; others red; tracks past 0 joined by a line
             std::vector<std::vector<double>> tz(8), tu(8);
             std::vector<double> oz, ou, cez, ceu; // the hits of no track, and the CE hits
             TLatex idTxt; idTxt.SetTextSize(zoom ? 0.032 : 0.026);
@@ -200,7 +186,7 @@ void PlotTrackerDots(int event = -1){
                 if (h.ce){cez.push_back(h.z); ceu.push_back(u);}
                 if (h.trk >= 0){tz[h.trk].push_back(h.z); tu[h.trk].push_back(u); idTxt.SetTextColor(kTrkCol[h.trk]);}
                 else {anyOther = true; oz.push_back(h.z); ou.push_back(u); idTxt.SetTextColor(kRed + 1);}
-                std::string label = std::to_string(h.id), tight; // the digits of an ID pulled together, a "1" in a wide digit cell reads as a gap ("11" looked like "1 1")
+                std::string label = std::to_string(h.id), tight; // pull the digits together so "11" does not read as "1 1"
                 for (size_t d = 0; d < label.size(); d++) tight += d == 0 ? std::string(1, label[d]) : "#kern[-0.12]{" + std::string(1, label[d]) + "}";
                 idTxt.SetTextAlign(11); idTxt.DrawLatex(h.z + 0.01 * (zhi[row] - zlo[row]), u + 0.015 * (hi - lo), tight.c_str()); // up and to the right of the dot, clear of it
             }
@@ -210,7 +196,7 @@ void PlotTrackerDots(int event = -1){
                 auto g = new TGraph((int)tz[k].size(), tz[k].data(), tu[k].data());
                 g->SetMarkerStyle(kTrkMark[k]); g->SetMarkerColor(kTrkCol[k]); g->SetMarkerSize(zoom ? 1.2 : 0.9);
                 g->Draw("p same");
-                // the line of a track other than 0: the least squares line through all its hits, dashed in its colour (track 0 has the fit line of AnglesRaw)
+                // least squares line for tracks other than 0
                 if (k == 0) continue;
                 double n = 0, sz = 0, su = 0, szz = 0, szu = 0;
                 for (const auto& h : hits) if (h.trk == k){const double u = a ? h.y : h.x; n++; sz += h.z; su += u; szz += h.z * h.z; szu += h.z * u;}
@@ -226,7 +212,7 @@ void PlotTrackerDots(int event = -1){
             else tt.DrawLatex(0.55, 0.94, Form("Event %d : %s(z), track IDs of the hits, no cuts", event, nm));
         }
 
-        // the legend column: a key for each thing drawn in this pdf, empty graphs styled like the drawn objects (the white dot of a used hit is shown as an open ring, white on white would not show)
+        // legend: empty graphs styled like the objects (white dot shown as an open ring)
         lp->cd();
         auto kBlock = new TGraph(); kBlock->SetFillColor(kGray); kBlock->SetLineColor(kGray);
         auto kPlane = new TGraph(); kPlane->SetLineColor(kGreen + 2); kPlane->SetLineStyle(7); kPlane->SetLineWidth(1);
@@ -236,8 +222,7 @@ void PlotTrackerDots(int event = -1){
         auto kTube = new TGraph(); kTube->SetFillColor(kRed - 9); kTube->SetLineColor(kRed - 9); kTube->SetLineWidth(6);
         auto kNeu = new TGraph(); kNeu->SetLineColor(kBlack); kNeu->SetLineWidth(1);
         auto kCen = new TGraph(); kCen->SetMarkerStyle(20); kCen->SetMarkerColor(kBlack); kCen->SetMarkerSize(0.9);
-        // TLegend shrinks all its text to fit the longest label in the width and spreads the entries over the box height: short labels, and a box sized from the entries,
-        // so the text is the same size in pixels whatever the number of rows of the canvas
+        // TLegend scales text to the box: short labels, box sized from the entries
         std::vector<std::pair<TGraph*, std::pair<const char*, const char*>>> keys;
         keys.push_back({kBlock, {"carbon block", "f"}});
         keys.push_back({kPlane, {"tracker position", "l"}});

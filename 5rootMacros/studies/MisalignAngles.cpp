@@ -27,25 +27,9 @@
 #include "FitCore.h"
 #include "SeedExtend.h"
 
-// MisalignAngles: the theta and phi error of the proton direction caused by a tracker misalignment.
-//
-// It reproduces the track finding and the block position (D) fit of ReconAngleAll.cpp on the raw TrackerHitsAll tree (same hit selection, same SeedExtend finder, same weighted LineFit, same trackNo
-// numbering) with the NOMINAL plane positions: that is the reference. Then, for seed s = 1..nSeed, every tracker plane k (the plane of StackZ(settings).planeZ nearest to the hit) gets one
-// offset vector, offsetMm times an isotropic random unit vector (TRandom3 seeded from s and k, so a rerun gives the same numbers), and the tracks are refitted.
-//
-// HOW THE OFFSET IS APPLIED: the sim is the truth and sits at the nominal planes. The reconstruction is the one that is wrong: it believes plane k is at nominal + d_k. So the offset d_k is ADDED to the
-// block position of every hit on that plane (xD += dx, yD += dy, zD += dz) and the refit uses these shifted coordinates as if they were the nominal geometry. The rank of a hit in the weights and the plane it belongs
-// to are the nominal ones (the plane grouping key is the nominal z). The sign of the offset does not matter for the RMS, since the random vector is isotropic.
-// The finder runs on the nominal hits only: the hit set of every track is the one of the reference, so a track keeps its trackNo and every row of the nominal analysis has a row in every seed. The refit
-// moves only the fit, not the assignment of hits to tracks (a 1 mm shift does not move a hit out of the road of a 5 um .. 0.5 mm pitch grid in a way that matters for the angle).
-// The fit of the true positions (x, y, z) of ReconAngleAll is not done: only the block fit gives outDTheta, outDPhi, and its finiteness is the same condition (2 or more planes with a z spread).
-//
-// Output: cuts/misalign_tracks.root, tree Misalign, one row per track and seed, key (fEvent, trackNo) = the same key as AnglesRaw (cuts/cut_angles_all.root) plus seed;
-//   thetaDeg, phiDeg: the nominal block fit direction (outDTheta, outDPhi of AnglesRaw, in degrees, phi in [0, 360)); dThetaDeg = theta(misaligned) - theta(nominal), dPhiDeg = phi(misaligned) - phi(nominal) wrapped to [-180, 180].
-// plots/11_errorBudget/misalignment.csv (item,quantity,value,error,note) and misalignment.pdf. No cut is applied: the title says "no cuts".
-//
-// Run from a run folder: root -l -b -q 'MisalignAngles.cpp(nSeed, offsetMm, maxEvents)' (defaults 20, 1.0, 0 = all events).
-// ANA_FILES_PER_PASS (default 8) raw files are read at a time, like ReconAngleAll.
+// Theta and phi error of the proton direction from tracker misalignment
+// Same finder and block fit as ReconAngleAll.cpp; each seed offsets planes, hit sets unchanged
+// Run: root -l -b -q 'MisalignAngles.cpp(20, 1.0, 0)'  (nSeed, offsetMm, maxEvents; 0 = all)
 
 namespace misalign {
 
@@ -57,7 +41,7 @@ struct MTrack { // the block points of one track
     std::size_t size() const {return zD.size();}
 };
 
-// Weights and line fit: a faithful copy of WeightOfRank / PointWeight / LineFit(block = true) of ReconAngleAll.cpp (static there, a macro cannot include it without running it twice).
+// copy of the ReconAngleAll.cpp weights and fit (it cannot be included)
 static double WeightOfRank(std::size_t rank){return rank < 2 ? 1.0 : (rank == 2 ? 0.5 : 0.25);}
 static double PointWeight(const MTrack& t, std::size_t i, std::size_t k){return WeightOfRank(t.rank.empty() ? k : (std::size_t)t.rank[i]);}
 static void BlockLineFit(const MTrack& t, double& x0, double& y0, double& bx, double& by){
@@ -90,7 +74,7 @@ static void BlockLineFit(const MTrack& t, double& x0, double& y0, double& bx, do
         x0 = meanX - bx * meanZ; y0 = meanY - by * meanZ;
     }
 }
-// theta (rad) and phi (rad, [0, 2 pi)) of the block fit direction, as r.dTheta, r.dPhi of ReconAngleAll.cpp; false when the fit is not finite
+// theta and phi (rad) of the block fit; false if not finite
 static bool BlockAngles(const MTrack& t, double& theta, double& phi){
     double x0 = NAN, y0 = NAN, bx = NAN, by = NAN;
     BlockLineFit(t, x0, y0, bx, by);
@@ -105,7 +89,7 @@ static double WrapDeg(double d){while (d > 180.0) d -= 360.0; while (d < -180.0)
 // theta bins (deg) of the nominal block fit direction; bin 0 of the accumulators is every track
 static const std::vector<double>& ThetaEdges(){static const std::vector<double> e = {0, 0.5, 1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 12, 90}; return e;}
 
-// per seed and bin (index seed * nBinsTot + b) the count and the sums of dTheta and dPhi (deg) and their squares
+// per seed and bin: count, sums and squared sums of dTheta, dPhi (deg)
 struct Acc {
     std::vector<double> n, sT, qT, sP, qP;
     void init(std::size_t size){n.assign(size, 0.0); sT = qT = sP = qP = n;}
@@ -138,7 +122,7 @@ void MisalignAngles(int nSeed = 20, double offsetMm = 1.0, long maxEvents = 0){
     const double hitSigmaMm = 400.0 / settings.at("nCols_blocks") / std::sqrt(12.0);
     const int trackerSkip = (settings.count("trackerEfficiency") && settings.at("trackerEfficiency") < 1.0) ? 1 : 0;
 
-    // one offset vector (mm) per seed and plane: offsetMm times an isotropic unit vector (cos theta uniform, phi uniform), TRandom3 seeded from the seed and the plane
+    // per seed and plane: offsetMm x isotropic unit vector, seeded
     std::vector<std::vector<double>> off(nSeed + 1, std::vector<double>(3 * nPl, 0.0));
     for (int s = 1; s <= nSeed; s++) for (std::size_t k = 0; k < nPl; k++) {
         TRandom3 rng(7919u * (unsigned)s + 104729u * (unsigned)(k + 1) + 12345u);
@@ -197,7 +181,7 @@ void MisalignAngles(int nSeed = 20, double offsetMm = 1.0, long maxEvents = 0){
         for (size_t i = first; i < std::min(rawNames.size(), first + filesPerPass); i++) group.Add(rawNames[i].c_str());
         ROOT::RDataFrame df(group);
         std::vector<std::vector<std::vector<HitPt>>> buckets(df.GetNSlots(), std::vector<std::vector<HitPt>>(nShards));
-        // the hit selection of ReconAngleAll: entry rows (boundaryType 0) of a charged particle, on a plane (zD != 0) entered through the front face (z <= zD); typed lambdas, no JIT
+        // hit selection of ReconAngleAll: charged, entry row, front face; typed lambdas
         const long evLimit = maxEvents;
         df.Filter([isCharged, evLimit](int ev, int boundaryType, int pdg){return (evLimit <= 0 || ev < evLimit) && boundaryType == 0 && isCharged(pdg);}, {"fEvent", "boundaryType", "pdg"})
           .ForeachSlot([&](unsigned slot, int ev, double z, double xD, double yD, double zD){
@@ -237,7 +221,7 @@ void MisalignAngles(int nSeed = 20, double offsetMm = 1.0, long maxEvents = 0){
                 std::sort(evPlanes.begin(), evPlanes.end()); evPlanes.erase(std::unique(evPlanes.begin(), evPlanes.end()), evPlanes.end());
                 if (evPlanes.size() < 2) continue;
                 std::vector<char> taken(hx.size(), 0);
-                for (int trackNo_ = 0; ; trackNo_++) { // the loop of ReconAngleAll: trackNo counts every track the finder makes, also one that is dropped
+                for (int trackNo_ = 0; ; trackNo_++) { // as ReconAngleAll: trackNo counts every found track
                     std::vector<double> rx, ry, rz; std::vector<std::size_t> hitOf;
                     for (std::size_t k = 0; k < hx.size(); k++) if (!taken[k]) {rx.push_back(hx[k]); ry.push_back(hy[k]); rz.push_back(hz[k]); hitOf.push_back(k);}
                     const std::vector<std::size_t> found = SeedExtend(rx, ry, rz, evPlanes, hitSigmaMm, trackerSkip);
@@ -296,7 +280,7 @@ void MisalignAngles(int nSeed = 20, double offsetMm = 1.0, long maxEvents = 0){
         printf(">>> MisalignAngles files %zu-%zu done, %lld tracks so far\n", first, std::min(rawNames.size(), first + filesPerPass) - 1, nTracks);
     }
 
-    // ---- statistics per bin: pooled over seeds, and the spread of the per-seed values across seeds (the error)
+    // statistics per bin: error = spread across seeds
     struct Stat {double n = 0, meanT = 0, rmsT = 0, meanP = 0, rmsP = 0, eMeanT = 0, eRmsT = 0, eMeanP = 0, eRmsP = 0;};
     std::vector<Stat> st(nBinsTot);
     for (std::size_t b = 0; b < nBinsTot; b++) {

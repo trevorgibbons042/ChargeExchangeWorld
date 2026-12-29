@@ -12,11 +12,9 @@
 #include "../FitCore.h"
 #include "../TreeColumns.h"
 
-// Does the size of the block miss depend on the azimuth of the CE proton? The sample is that of PickTubeEvents.cpp (CE recon tracks of 8_megaCutTube).
-// Run in a run folder, with 5rootMacros/ copied in (debug/ included): root -l -b -q 'debug/MissByPhi.cpp'
-// Miss vector: the block fit direction minus the physics list direction, both as (theta cos phi, theta sin phi) in the neutron frame (mrad), so it is defined at any theta and does not blow up at small theta like the phi miss.
-// Bins: the physics list phi (0 to 360 degrees) in kBins equal bins. Per bin: N, the 68% quantile of the miss magnitude, the mean of the miss components dx, dy (a bias if not 0), the mean physics theta.
-// Writes miss_by_phi.csv: phi_lo_deg,phi_hi_deg,N,mag68_mrad,mean_dx_mrad,mean_dy_mrad,mean_theta_deg.
+// Block miss vs CE proton azimuth, for the CE recon tracks of 8_megaCutTube (mrad)
+// Run: root -l -b -q 'debug/MissByPhi.cpp'; writes miss_by_phi.csv
+// Miss = block minus physics list direction as (theta cos phi, theta sin phi)
 void MissByPhi(){
     constexpr int kBins = 12;
     constexpr double kMrad = M_PI / 180.0 * 1000.0; // degrees to mrad

@@ -1,8 +1,6 @@
-// RejectStudy.cpp: which measured quantities of a recon track tell the tracks with a bad block phi from the good ones?
-// Run in a run folder with cuts/cut_angles_all.root and cuts/cut_CE.root (the sim since the CEHist columns for the cause split): root -l -b -q 'RejectStudy.cpp(25000)'
-// Sample: the CE recon tracks (evClass 0) of an approximate megacut (3+ planes, 1 recon track per event, zdc KE above 90% of the beam KE, block theta under 1 deg). Label bad = the block phi misses the physics list phi (CE truth in the true
-// neutron frame) by more than 20 deg. For every column the AUC (0.5 = no power, 1 = perfect) of telling bad from good, then for the best columns the cut that keeps 90% of the good tracks and how many bad ones it drops.
-// The same by cause (earlier elastic step, secondary neutron, neither) when the CE tree has the CEHist columns. Printed only, no files.
+// Which recon quantities separate bad block phi (> 20 deg miss) from good CE tracks?
+// Run with cut_angles_all.root and cut_CE.root: root -l -b -q 'RejectStudy.cpp(25000)'
+// Prints AUC and the 90%-good cut per column
 #include <TFile.h>
 #include <TTree.h>
 #include <TMath.h>
@@ -57,7 +55,7 @@ void RejectStudy(double beamKE = 25000.0)
     const size_t nRow = v[0].size();
 
     const auto wrap = [](double d){d = std::fmod(d, 360.0); if (d > 180) d -= 360; if (d < -180) d += 360; return std::fabs(d);};
-    std::vector<int> row, lab, cause; // row of the sample with a CE match, label bad, cause 0 none, 1 earlier elastic step, 2 secondary neutron
+    std::vector<int> row, lab, cause; // row with CE match; label 1 = bad; cause 0 none, 1 elastic step, 2 secondary neutron
     for (size_t i = 0; i < nRow; i++){
         const auto it = byEvent.find((long long)v[0][i]);
         if (it == byEvent.end()) continue;
@@ -76,7 +74,7 @@ void RejectStudy(double beamKE = 25000.0)
     for (size_t k = 0; k < row.size(); k++){nc[cause[k]]++; nb[cause[k]] += lab[k];}
     printf(">>>   by cause: no earlier step %zu tracks, %zu bad | earlier elastic step %zu, %zu bad | secondary neutron %zu, %zu bad\n", nc[0], nb[0], nc[1], nb[1], nc[2], nb[2]);
 
-    // AUC of a column between the bad (label 1) and the good (label 0) tracks, over the rows k selected by sel (-1 all, else the cause). Mann-Whitney: the chance that a bad track has the larger value (ties half)
+    // Mann-Whitney AUC, bad vs good; sel -1 = all, else the cause
     const auto auc = [&](size_t f, int onlyCause, int excludeCause){
         std::vector<std::pair<double, int>> p;
         for (size_t k = 0; k < row.size(); k++){

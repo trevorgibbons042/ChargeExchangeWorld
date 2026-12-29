@@ -1,11 +1,7 @@
 #pragma once
-// TTree::Draw compatible lazy requests, run in one multithreaded RDataFrame pass per tree.
-//   book:   h = plan.H(tree, "expr>>name", selection, &model) (1D, fills the given model histogram), c = plan.C(tree, {"e1", "e2"}, selection)
-//   run:    plan.Run()   one event loop per tree (ROOT::EnableImplicitMT(NThreads())), values collected with their entry numbers
-//   render: h.Get(), c.V(0) ... the histograms are filled on the main thread in entry order, the order TTree::Draw fills in, so the stats sums match it.
-// All TH1 filling, fits and graphics stay on the main thread; only the event loop is multithreaded. The entry numbers come from WithEntryNumber (FitCore.h), not rdfentry_, which is wrong under
-// implicit MT on a tree with several clusters. A request that cannot be translated
-// runs as the plain TTree::Draw on the main thread during Run(), with a one-time warning.
+// TTree::Draw compatible lazy requests, one multithreaded RDataFrame pass per tree
+// h = plan.H(tree, "expr>>name", sel, &model); plan.Run(); h.Get(), c.V(0)
+// Fills in entry order on the main thread; untranslatable requests fall back to TTree::Draw
 #include <TError.h>
 #include <TH1.h>
 #include <TH1F.h>
@@ -51,7 +47,7 @@ public:
     };
     std::vector<std::shared_ptr<Group>> groups;
     std::vector<std::shared_ptr<HistReq>> hists; std::vector<std::shared_ptr<ColsReq>> cols;
-    bool unordered = false; // set before Run(): the rows of a many-cluster tree may come back in any order (no rdfentry_), so it is read on all threads; the columns of a row stay together
+    bool unordered = false; // set before Run(): rows may come back in any order, read on all threads
 };
 
 struct HistReq {
@@ -122,12 +118,40 @@ inline DrawPlan::Cols DrawPlan::C(TTree* t, const std::vector<std::string>& expr
 namespace DrawPlanImpl {
 
 inline void FallbackHist(HistReq& r){
-    // Draw fills the object of the >>name in the directory: put the model there for the call, or it would make a new histogram and leave the model empty
+    // Draw fills the >>name object in gDirectory, so the model must be there during the call
     TDirectory* modelDir = r.model->GetDirectory();
     r.model->SetDirectory(gDirectory);
     r.t->Draw(r.varexp.c_str(), r.g->sel.c_str(), "goff");
     r.model->SetDirectory(modelDir);
     r.result = r.model; r.done = true;
+}
+
+// Sort a group by entry (column 0), freeing each column once copied
+inline void SortByEntry(RowCols& src, std::vector<std::vector<double>>& out, bool ordFree){
+    const size_t total = src[0].size();
+    std::vector<size_t> order(total); std::iota(order.begin(), order.end(), size_t(0));
+    if (!ordFree){ // an order-free group keeps the rows as the threads delivered them
+        const std::vector<double>& entry = src[0];
+        std::sort(order.begin(), order.end(), [&](size_t x, size_t y){return entry[x] < entry[y];});
+    }
+    out.assign(src.size() - 1, {});
+    for (size_t c = 1; c < src.size(); c++){
+        std::vector<double> sorted(total);
+        for (size_t k = 0; k < total; k++) sorted[k] = src[c][order[k]];
+        out[c - 1].swap(sorted);
+        std::vector<double>().swap(src[c]);
+    }
+    std::vector<double>().swap(src[0]);
+}
+
+inline void FallbackCols(ColsReq& r){
+    r.v.assign(r.exprs.size(), {});
+    for (size_t i = 0; i < r.exprs.size(); i++){
+        r.t->SetEstimate(r.t->GetEntries() + 1);
+        const Long64_t n = r.t->Draw(r.exprs[i].c_str(), r.g->sel.c_str(), "goff");
+        r.v[i].assign(r.t->GetV1(), r.t->GetV1() + n); r.n = n;
+    }
+    r.done = true;
 }
 
 } // namespace DrawPlanImpl
@@ -139,19 +163,16 @@ inline void DrawPlan::Run(){
     if (!wasMT) ROOT::EnableImplicitMT(NThreads());
 
     // 1. book one filter node + one row collector per group, all run together
-    struct Booked {std::shared_ptr<Group> g; std::shared_ptr<ROOT::RDF::RResultPtr<std::vector<std::vector<double>>>> rows; bool ordFree = false;};
+    struct Booked {std::shared_ptr<Group> g; ROOT::RDF::RResultPtr<RowCols> rows; bool ordFree = false;};
     std::vector<Booked> booked;
     std::vector<ROOT::RDF::RResultHandle> handles;
-    // one RDataFrame (and one entry number node) per TTree: every group of that tree hangs its filter and collector off it, so the tree is read once for all its groups
+    // one RDataFrame per tree, so it is read once for all its groups
     struct TreeNode {std::unique_ptr<ROOT::RDataFrame> df; std::unique_ptr<ROOT::RDF::RNode> base;};
     std::map<TTree*, TreeNode> treeNodes;
-    auto pending = groups;
-    for (auto& g : pending){
+    for (auto& g : groups){
         if (g->done) continue;
-        bool want = false;
-        for (auto& r : hists) if (r->g == g && !r->done) want = true;
-        for (auto& r : cols) if (r->g == g && !r->done) want = true;
-        if (!want) {g->done = true; continue;}
+        const auto wants = [&](const auto& r){return r->g == g && !r->done;};
+        if (std::none_of(hists.begin(), hists.end(), wants) && std::none_of(cols.begin(), cols.end(), wants)) {g->done = true; continue;}
         const bool ordFree = unordered && MultiCluster(g->tree); // no entry number is read: the rows of the tree are not put back in entry order
         if (ForceFallback()){g->failed = true; continue;}
         try {
@@ -159,12 +180,11 @@ inline void DrawPlan::Run(){
             if (!tn.df){
                 tn.df.reset(new ROOT::RDataFrame(*g->tree)); // the number of slots is fixed when the RDataFrame is built
                 bool needEntry = false; // some group of this tree reads the entry order
-                for (auto& g2 : pending) if (g2->tree == g->tree && !g2->done && !(unordered && MultiCluster(g2->tree))) needEntry = true;
+                for (auto& g2 : groups) if (g2->tree == g->tree && !g2->done && !(unordered && MultiCluster(g2->tree))) needEntry = true;
                 ROOT::RDF::RNode n0 = *tn.df;
                 if (needEntry) n0 = WithEntryNumber(n0, tn.df->GetNSlots()); // exact entry numbers, before any Filter
                 tn.base.reset(new ROOT::RDF::RNode(n0));
             }
-            auto& hv = handles;
             ROOT::RDF::RNode node = *tn.base;
             if (!g->sel.empty()) node = node.Filter(g->sel + " != 0");
             Booked b; b.g = g; b.ordFree = ordFree;
@@ -172,15 +192,13 @@ inline void DrawPlan::Run(){
             for (size_t i = 0; i < g->exprs.size(); i++) list += ", (double)(" + g->exprs[i] + ")";
             list += "}";
             node = node.Define("__v", list);
-            // Columnar per slot: column 0 is the entry, then the values. The merger appends column by column and frees each slot column at once,
-            // and the sort below moves one column at a time, so the peak is about 1x the group, not the 2x of a flat buffer plus its sorted copy.
+            // columnar per slot and sorted one column at a time, so peak memory is about 1x the group
             if (const char* gb = std::getenv("DRAWPLAN_MEM_GB")){
                 const double upper = (double)g->tree->GetEntries() * g->stride() * sizeof(double) / 1e9;
                 if (upper > std::atof(gb)) Warning("DrawPlan", "group %s: up to %.1f GB if every entry passes (DRAWPLAN_MEM_GB=%s)", g->sel.c_str(), upper, gb);
             }
-            using Cols2D = RowCols; // FitCore.h
-            auto r = node.Aggregate([](Cols2D& acc, const ROOT::RVecD& v){RowsAppend(acc, v);}, [](std::vector<Cols2D>& slots){RowsMerge(slots);}, "__v", Cols2D());
-            b.rows = std::make_shared<ROOT::RDF::RResultPtr<Cols2D>>(r); hv.push_back(r);
+            b.rows = node.Aggregate([](RowCols& acc, const ROOT::RVecD& v){RowsAppend(acc, v);}, [](std::vector<RowCols>& slots){RowsMerge(slots);}, "__v", RowCols()); // RowCols: FitCore.h
+            handles.push_back(b.rows);
             booked.push_back(b);
         } catch (const std::exception& e){
             if (!warned){warned = true; Warning("DrawPlan", "cannot book %s (%s): plain TTree::Draw", g->sel.c_str(), e.what());}
@@ -200,22 +218,10 @@ inline void DrawPlan::Run(){
     // 2. sort every collected group by entry
     if (ranOk) for (auto& b : booked){
         const size_t stride = b.g->stride();
-        std::vector<std::vector<double>> src; src.swap(**b.rows); // take the buffers, so each column can be freed as it is sorted
+        RowCols src; src.swap(*b.rows); // take the buffers, so each column can be freed as it is sorted
         src.resize(stride);
         const size_t total = src[0].size();
-        std::vector<size_t> order(total); std::iota(order.begin(), order.end(), size_t(0));
-        if (!b.ordFree){ // an order-free group keeps the rows as the threads delivered them
-            const std::vector<double>& entry = src[0];
-            std::sort(order.begin(), order.end(), [&](size_t x, size_t y){return entry[x] < entry[y];});
-        }
-        auto& col = b.g->col; col.assign(stride - 1, {});
-        for (size_t c = 1; c < stride; c++){
-            std::vector<double> sorted(total);
-            for (size_t k = 0; k < total; k++) sorted[k] = src[c][order[k]];
-            col[c - 1].swap(sorted);
-            std::vector<double>().swap(src[c]);
-        }
-        std::vector<double>().swap(src[0]); std::vector<size_t>().swap(order);
+        SortByEntry(src, b.g->col, b.ordFree);
         b.g->n = (Long64_t)total; b.g->done = true;
         Info("DrawPlan", "group %s: %zu rows x %zu columns = %.2f GB", b.g->sel.empty() ? "(no cut)" : b.g->sel.c_str(), total, stride - 1, (double)total * (stride - 1) * sizeof(double) / 1e9);
     }
@@ -233,21 +239,11 @@ inline void DrawPlan::Run(){
     }
     for (auto& r : cols){
         if (r->done) continue;
-        if (!r->g->done || r->g->failed){
-            r->v.assign(r->exprs.size(), {});
-            for (size_t i = 0; i < r->exprs.size(); i++){
-                r->t->SetEstimate(r->t->GetEntries() + 1);
-                const Long64_t n = r->t->Draw(r->exprs[i].c_str(), r->g->sel.c_str(), "goff");
-                r->v[i].assign(r->t->GetV1(), r->t->GetV1() + n); r->n = n;
-            }
-            r->done = true; continue;
-        }
+        if (!r->g->done || r->g->failed){FallbackCols(*r); continue;}
         r->n = r->g->n; r->done = true; // V() reads the group columns, no copy
     }
-    for (auto& g : pending){ // columns nobody reads through V() are done with
-        bool used = false;
-        for (auto& r : cols) if (r->g == g) used = true;
-        if (!used) std::vector<std::vector<double>>().swap(g->col);
+    for (auto& g : groups){ // columns nobody reads through V() are done with
+        if (std::none_of(cols.begin(), cols.end(), [&](const auto& r){return r->g == g;})) std::vector<std::vector<double>>().swap(g->col);
     }
     groups.clear(); hists.clear(); cols.clear(); // handles stay valid (shared_ptr)
 }

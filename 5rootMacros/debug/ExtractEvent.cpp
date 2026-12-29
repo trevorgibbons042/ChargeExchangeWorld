@@ -1,6 +1,5 @@
-// ExtractEvent.cpp(event): copies every row of one event out of a run folder into a small folder ev_<event>/, so PlotTubeDebug(event) can run on a laptop.
-// Run inside the run folder (it holds output0_t*.root, cuts/ and settings.csv):  root -l -b -q 'ExtractEvent.cpp(4432885)'
-// ev_<event>/ gets the same layout PlotTubeDebug reads: output0_t0.root (TrackerHitsAll, ChargeExchange_values), cuts/cut_angles_all.root (AnglesRaw), cuts/cut_CE.root (ChargeExchange_values), settings.csv.
+// ExtractEvent(event): copies one event of a run folder to ev_<event>/ for PlotTubeDebug
+// Run inside the run folder: root -l -b -q 'ExtractEvent.cpp(4432885)'
 #include <TSystem.h>
 #include <TChain.h>
 #include <TFile.h>

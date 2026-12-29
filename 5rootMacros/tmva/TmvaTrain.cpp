@@ -1,8 +1,6 @@
-// Trains a BDT that separates signal (the fit used a CE child hit, isFromCE == 1) from background (isFromCE == 0), from the inputs of TmvaVars.h.
-// Reads the two files TmvaSplit.cpp wrote (every row, a NaN input as -999, prescaled there). Run in the run folder (build/root/<run>/): root -l -b -q 'TmvaTrain.cpp'
-// On the cluster a PBS job needs `module load openblas/0.3.26-gcc-12.3.0` after `module load root`: libTMVA.so needs libopenblas.so.0, which the compute nodes do not have in /usr/lib64.
-// Writes resultTMVAtraining_SigBkg.root (TMVA plots) and dataset/weights/SigBkg_BDT.weights.xml (read by TmvaApply.cpp). Train and apply on runs with the same block count (TmvaVars.h).
-// Adapted from TMVA_training_for_Grace.C: no std::filesystem (cling on the cluster), one method.
+// Trains the signal (isFromCE == 1) vs background BDT on the TmvaSplit.cpp files
+// Run in build/root/<run>/: root -l -b -q 'TmvaTrain.cpp'; train and apply on the same block count
+// PBS job: `module load openblas/0.3.26-gcc-12.3.0` after `module load root` (libTMVA needs libopenblas)
 #include <chrono>
 #include <iostream>
 #include <string>
@@ -33,7 +31,7 @@ void TmvaTrain(const char* signalFile = "cuts/cut_tmva_signal.root", const char*
 
     TMVA::Tools::Instance();
     TFile* out = TFile::Open("resultTMVAtraining_SigBkg.root", "RECREATE");
-    // Transformations=I only: Grace's I;D;P;G,D builds decorrelated, PCA and Gaussianized copies of the inputs for control plots, the BDT does not use them, and the decorrelation fails on these inputs (integer counts, -999 for missing values) with a NaN table and a FATAL in GetSeparation
+    // Transformations=I only: decorrelation fails on these inputs (NaN table, FATAL in GetSeparation)
     TMVA::Factory factory("SigBkg", out, "!V:!Silent:Color:DrawProgressBar:Transformations=I:AnalysisType=Classification");
     TMVA::DataLoader dataloader("dataset");
     for (const auto& x : vars) dataloader.AddVariable(x.name.c_str(), x.name.c_str(), x.unit.c_str(), x.type);
@@ -47,7 +45,7 @@ void TmvaTrain(const char* signalFile = "cuts/cut_tmva_signal.root", const char*
 
     factory.BookMethod(&dataloader, TMVA::Types::kBDT, "BDT",
                        "!H:!V:NTrees=850:MinNodeSize=1%:MaxDepth=3:BoostType=AdaBoost:AdaBoostBeta=0.5:UseBaggedBoost:BaggedSampleFraction=0.5:SeparationType=GiniIndex:nCuts=20");
-    // threads for the parts of TMVA that can use them (BDT training itself is mostly single-threaded, so the time below shows how much it gains)
+    // threads for the parts of TMVA that can use them
     TMVA::gConfig().EnableMT(NThreads());
     const auto tTrain = std::chrono::steady_clock::now();
     factory.TrainAllMethods();

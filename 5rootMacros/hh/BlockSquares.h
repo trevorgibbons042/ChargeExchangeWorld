@@ -1,6 +1,5 @@
 #pragma once
-// Block position maps (one bin per detector or tracker cell, bins on the cell grid) drawn as one filled square per occupied cell, shared by F1_2_Plot3D.cpp (1_position/2_block)
-// and F4_CEBlock.cpp (4_CEblock, the *_xy_detector plots).
+// Block position maps drawn as one filled square per occupied cell (F1_2, F4)
 #include <TAxis.h>
 #include <TColor.h>
 #include <TH1.h>
@@ -9,11 +8,8 @@
 #include <algorithm>
 #include <cmath>
 
-// Call right after h->Draw("colz") on the pad that shows h. Each occupied bin becomes a TPolyLine filled with the color the colz bin would have (log or linear z, current palette).
-// A TBox is not used: ROOT writes it to the pdf as a fill plus a 0.4 pt stroke ("re b*"), which grows the square past its cell and covers its neighbors; a filled polygon has no stroke.
-// The edges come from one formula of the integer bin index, so a square and its neighbor share the identical edge value (GetBinUpEdge(i) and GetBinLowEdge(i + 1) differ in the last
-// digits, and the pdf rounds each corner). The histogram then keeps only the axes, colorbar and stats: its own colz squares are emptied (stats are put back) so they do not show through.
-// halfRange > 0: hard frame of +-halfRange, the axis is relabeled to it and the squares at the edge are clipped by it (h then has whole cells past +-halfRange).
+// Call after h->Draw("colz") on that pad; halfRange > 0 sets a +-halfRange frame
+// Uses TPolyLine: TBox gets a pdf stroke; edges from the bin index so neighbors match
 inline void DrawBlockSquares(TH1* h, double halfRange = 0, bool logz = true){
     const double hr = halfRange > 0 ? halfRange : 1e9;
     const double zMax = std::max(2.0, h->GetMaximum());

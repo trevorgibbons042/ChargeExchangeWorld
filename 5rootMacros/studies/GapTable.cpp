@@ -1,4 +1,4 @@
-// temp: per true (physics list) theta bin, block angle minus physics list angle: median theta gap, median phi gap, share over 20 deg (approx megacut, evClass 0)
+// per true theta bin: median theta and phi gap, block vs physics list (approx megacut)
 #include <TFile.h>
 #include <TTree.h>
 #include <TMath.h>

@@ -12,9 +12,9 @@
 #include "FitCore.h"
 #include "TreeColumns.h"
 
-// One row per CE recon track of 8_megaCutTube (the sample of debug/PickTubeEvents.cpp): the physics list angles and the miss of the block fit, for the angle miss plots of a scan (phi against delta phi, the miss against theta, the 2D miss plots).
-// plot.sh runs it after F9, so every run has its phi_miss_tracks.csv. By hand, in a run folder with 5rootMacros/ copied in: root -l -b -q 'DumpPhiMiss.cpp'
-// Writes phi_miss_tracks.csv: phi_phys_deg (0 to 360), theta_phys_deg, dphi_deg (block minus physics list, wrapped to +-180), dtheta_deg.
+// Physics list angles and block fit miss per CE recon track of 8_megaCutTube
+// Run: root -l -b -q 'DumpPhiMiss.cpp' (in run folder, with 5rootMacros/ copied in)
+// Writes phi_miss_tracks.csv (deg; dphi = block minus physics list, wrapped to +-180)
 void DumpPhiMiss(){
     const auto s = ReadSettings();
     const double beamKE = s.at("BeamKE");

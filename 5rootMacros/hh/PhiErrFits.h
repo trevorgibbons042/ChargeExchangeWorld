@@ -1,8 +1,6 @@
 #pragma once
-// The two phi fits that use the phi error of every track, as pages of pdfs: Chi2CellPages (chi2 fit in phi x theta cells with the horizontal bar of every theta slice, the pages of chi2_2d.pdf) and
-// AvgCosPages (unbinned fit with the cosine averaged over the phi error of every track, the pages of avgcos_fit.pdf). PErrorBudget.cpp (total recon of 8_megaCutTube, plots/11_errorBudget) and
-// F9_PlotReconNew.cpp (the CE and the total recon sample of every folder, plots/.../2_phi_cosfit) call them on their own track lists, so there is one implementation.
-// No globals with a runtime initializer in this header (the LCRC ACLiC rule of CLAUDE.md).
+// chi2 cell fit and unbinned cosine-averaged fit using each track's phi error
+// Used by PErrorBudget.cpp and F9_PlotReconNew.cpp; no runtime-initialized globals (LCRC ACLiC)
 #include "FitCore.h"
 #include <TPaveText.h>
 #include <TGraph.h>
@@ -11,8 +9,8 @@
 #include <cmath>
 #include <fstream>
 
-// One recon track. ph, thDeg: block phi and theta in the est neutron frame (degrees), a: A_eff of the track, h1: est neutron phi range half width (rad), b: |block phi - true position fit phi| (rad, 0 where the true position fit is not known),
-// dTrue: est n frame phi - true n frame phi in degrees (sim truth of the CE neutron, hasTrue only for the CE recon tracks)
+// ph, thDeg: block angles (deg, est n frame); a: A_eff; h1, b: phi errors (rad)
+// dTrue: est minus true n frame phi (deg), only when hasTrue
 struct PhiTrackIn {double ph, thDeg, a, h1, b, dTrue; bool hasTrue;};
 struct PhiPagesOut {double p = 0, err = 0, chi2 = 0, pull = 0, syst = 0; int ndf = 0;};
 
@@ -33,19 +31,27 @@ inline void Header(TCanvas& c, TLatex& t, const std::vector<std::string>& lines)
     c.SetTopMargin(0.065 + 0.035 * lines.size());
     for (size_t i = 0; i < lines.size(); i++) t.DrawLatex(0.13, 0.955 - 0.035 * i, lines[i].c_str());
 }
-inline void WriteCsv(const std::string& pdf, const std::string& rows){ // quantity,value,error of the plot, next to the pdf (<pdf name>.csv, overwritten on every run)
+inline void WriteCsv(const std::string& pdf, const std::string& rows){ // writes <pdf name>.csv next to the pdf (quantity,value,error)
     std::string f = pdf; if (f.size() > 4 && f.compare(f.size() - 4, 4, ".pdf") == 0) f.resize(f.size() - 4);
     std::ofstream o(f + ".csv"); o.precision(8); o << "quantity,value,error\n" << rows;
 }
 inline std::string Row(const std::string& q, double v, double e = NAN){return q + "," + std::to_string(v) + "," + (std::isfinite(e) ? std::to_string(e) : std::string()) + "\n";}
 inline double Width68(std::vector<double> v){if (v.empty()) return 0.0; std::sort(v.begin(), v.end()); return v[std::min(v.size() - 1, (size_t)(0.68 * v.size()))];}
+// phi bin counts with sqrt(N) errors (1 if empty), drawn as orange histogram
+inline void DrawCounts(TH1D& h, const std::vector<double>& cnt, double yTop){
+    for (size_t j = 0; j < cnt.size(); j++){h.SetBinContent(j + 1, cnt[j]); h.SetBinError(j + 1, std::sqrt(std::max(cnt[j], 1.0)));}
+    h.SetStats(0); h.SetLineColor(CbCE()); h.SetLineWidth(1);
+    h.SetTitle(";#phi est n frame (degrees);Count"); h.SetMinimum(0); h.SetMaximum(1.1 * yTop);
+    h.Draw("HIST E");
+}
+inline void StartFitBox(TPaveText& box){box.SetFillColor(0); box.SetBorderSize(1); box.SetTextAlign(12); box.SetTextSize(0.026); box.AddText("#bf{Fit results}");}
 }
 
-// The chi2 fit: 36 phi bins, one N_0 and A_avg, the horizontal bar of every bin (the 68% width of |est n phi - true n phi| of the CE recon tracks of the bin). cutText: the sample and cuts of the header, A: A_avg of the sample and errA its error, pTrue: the true P (the line of the plot), syst: the systematic error of P (NAN: none, the pages show the statistical error only)
-// pdf: written as a 2 page pdf (the fit page and chi2 against P). Returns P, its error (the chi2 + 1 interval), chi2 and ndf.
+// chi2 fit in 36 phi bins; A, errA: sample A_avg; pTrue: true P; syst NAN = stat only
+// Writes a 2 page pdf; returns P, error (chi2 + 1), chi2, ndf
 inline PhiPagesOut Chi2CellPages(const std::vector<PhiTrackIn>& trk, const std::string& pdf, const std::string& cutText, double A, double errA, double pTrue, double syst){
     const double rad = 180.0 / TMath::Pi();
-    const int nF = 36; // 36 phi bins of 10 degree: N(phi) = N_0 (1 + P A_avg cos phi), one N_0 (profiled out) and the A_avg of the sample, no theta bins
+    const int nF = 36; // N(phi) = N_0 (1 + P A_avg cos phi), N_0 profiled out
     const double dPh = (kBlockPhiHi - kBlockPhiLo) / nF;
     std::vector<double> cnt(nF, 0.0), sx(nF, 0.0), dAll;
     std::vector<std::vector<double>> dBin(nF);
@@ -58,7 +64,7 @@ inline PhiPagesOut Chi2CellPages(const std::vector<PhiTrackIn>& trk, const std::
             dBin[jf].push_back(std::fabs(d)); dAll.push_back(std::fabs(d));
         }
     }
-    // the error of a bin is N + (f' sigma_x)^2, f' = -N_0 P A_avg sin phi the slope of the fit, sigma_x the horizontal bar of that bin: the 68% width of |est n frame phi - true n frame phi| of the CE recon tracks in the bin (the whole sample's where fewer than 3)
+    // bin variance = N + (f' sigma_x)^2; sigma_x = 68% width of est - true n phi (all if < 3)
     const double wAll = phierr::Width68(dAll);
     for (int jf = 0; jf < nF; jf++) sx[jf] = (dBin[jf].size() >= 3 ? phierr::Width68(dBin[jf]) : wAll) / rad;
     std::vector<double> cb(nF), sj(nF); // cos of the bin averaged over its width, sin at its centre
@@ -96,33 +102,28 @@ inline PhiPagesOut Chi2CellPages(const std::vector<PhiTrackIn>& trk, const std::
     double n0v = 0;
     chi2At(out.p, &n0v);
     printf(">>> chi2 fit in 36 phi bins (%s), P = %.4f +- %.4f (stat) +- %.4f (syst), pull %+.2f, chi2 / ndf = %.1f / %d, N_0 = %.1f, A_avg = %+.4f\n", cutText.c_str(), out.p, out.err, out.syst, out.pull, c2min, out.ndf, n0v, A);
-    // page 1 in the style of the phi fit pages of F9 (1_phiBlock_cosfit_CE.pdf): the counts as an orange histogram with error bars, the black fit, the dotted mean line, the header lines with the bold P line and the fit results box
+    // page 1: fit, styled like the F9 phi fit pages
     TCanvas c2d("cChi2d", "chi2 fit in phi bins", 1000, 600);
     c2d.SetRightMargin(0.25); c2d.SetTopMargin(0.17);
-    const std::vector<double>& dProj = cnt;
-    double n0Tot = n0v, n0A = n0v * A, nEnt = 0; // n0A: N_0 A_avg (the amplitude of the fit curve)
-    for (int jf = 0; jf < nF; jf++) nEnt += cnt[jf];
-    double yTop = 0; for (int jf = 0; jf < nF; jf++) yTop = std::max(yTop, dProj[jf] + std::sqrt(dProj[jf]));
+    double nEnt = 0, yTop = 0;
+    for (const double c : cnt){nEnt += c; yTop = std::max(yTop, c + std::sqrt(c));}
     TH1D hP("hChi2dP", "", nF, kBlockPhiLo, kBlockPhiHi);
-    for (int jf = 0; jf < nF; jf++){hP.SetBinContent(jf + 1, dProj[jf]); hP.SetBinError(jf + 1, std::sqrt(std::max(dProj[jf], 1.0)));}
-    hP.SetStats(0); hP.SetLineColor(CbCE()); hP.SetLineWidth(1);
-    hP.SetTitle(";#phi est n frame (degrees);Count"); hP.SetMinimum(0); hP.SetMaximum(1.1 * yTop);
-    hP.Draw("HIST E");
+    phierr::DrawCounts(hP, cnt, yTop);
     TF1 f2("fChi2d", "[0] + [1] * cos(x * TMath::Pi() / 180)", kBlockPhiLo, kBlockPhiHi);
-    f2.SetParameters(n0Tot, out.p * n0A); f2.SetLineColor(kBlack); f2.SetLineWidth(3); f2.Draw("same");
-    TLine mean2(kBlockPhiLo, n0Tot, kBlockPhiHi, n0Tot); mean2.SetLineStyle(3); mean2.SetLineWidth(2); mean2.Draw("same");
+    f2.SetParameters(n0v, out.p * (n0v * A)); // N_0, N_0 P A_avg
+    f2.SetLineColor(kBlack); f2.SetLineWidth(3); f2.Draw("same");
+    TLine mean2(kBlockPhiLo, n0v, kBlockPhiHi, n0v); mean2.SetLineStyle(3); mean2.SetLineWidth(2); mean2.Draw("same");
     TLatex t2; t2.SetNDC(); t2.SetTextSize(0.028);
     std::vector<std::string> hd1 = {"#chi^{2} fit  N(#phi) = N_{0} (1 + P #upoint A_{avg} #upoint cos#phi), 36 bins of 10 deg, horizontal bar of every bin in the error", Form("A_{avg} = %.5f #pm %.5f", A, errA)};
     for (const std::string& l : phierr::Wrap(cutText, 110)) hd1.push_back(l);
     hd1.push_back(hasSyst ? Form("#bf{P = %.3f #pm %.3f (stat) #pm %.3f (syst)}, pull %+.1f (total error %.3f), #chi^{2} / ndf = %.1f / %d", out.p, out.err, out.syst, out.pull, tot, c2min, out.ndf)
                                       : Form("#bf{P = %.3f #pm %.3f (stat)}, pull %+.1f, #chi^{2} / ndf = %.1f / %d", out.p, out.err, out.pull, c2min, out.ndf));
     phierr::Header(c2d, t2, hd1);
-    TPaveText box(0.76, 0.58, 0.995, 0.83, "NDC"); box.SetFillColor(0); box.SetBorderSize(1); box.SetTextAlign(12); box.SetTextSize(0.026);
-    box.AddText("#bf{Fit results}");
-    box.AddText(Form("Entries  %.0f", nEnt)); box.AddText(Form("N0 (mean per bin)  %.1f", n0Tot)); box.AddText(Form("P  %.4f #pm %.4f", out.p, out.err)); box.AddText(Form("A  %.4f #pm %.4f", A, errA)); box.AddText(Form("#chi^{2} / ndf  %.1f / %d", c2min, out.ndf));
+    TPaveText box(0.76, 0.58, 0.995, 0.83, "NDC"); phierr::StartFitBox(box);
+    box.AddText(Form("Entries  %.0f", nEnt)); box.AddText(Form("N0 (mean per bin)  %.1f", n0v)); box.AddText(Form("P  %.4f #pm %.4f", out.p, out.err)); box.AddText(Form("A  %.4f #pm %.4f", A, errA)); box.AddText(Form("#chi^{2} / ndf  %.1f / %d", c2min, out.ndf));
     box.Draw();
     { // the numbers of the pages
-        std::string rows = phierr::Row("P", out.p, out.err) + phierr::Row("syst", hasSyst ? out.syst : NAN) + phierr::Row("pull", out.pull) + phierr::Row("chi2", c2min) + phierr::Row("ndf", out.ndf) + phierr::Row("A_avg", A, errA) + phierr::Row("entries", nEnt) + phierr::Row("N0_mean_per_bin", n0Tot) + phierr::Row("P_true", pTrue);
+        std::string rows = phierr::Row("P", out.p, out.err) + phierr::Row("syst", hasSyst ? out.syst : NAN) + phierr::Row("pull", out.pull) + phierr::Row("chi2", c2min) + phierr::Row("ndf", out.ndf) + phierr::Row("A_avg", A, errA) + phierr::Row("entries", nEnt) + phierr::Row("N0_mean_per_bin", n0v) + phierr::Row("P_true", pTrue);
         for (int jf = 0; jf < nF; jf++) rows += phierr::Row(Form("bin%d_count", jf), cnt[jf]) + phierr::Row(Form("bin%d_horizontal_bar_deg", jf), sx[jf] * rad);
         phierr::WriteCsv(pdf, rows);
     }
@@ -146,11 +147,9 @@ inline PhiPagesOut Chi2CellPages(const std::vector<PhiTrackIn>& trk, const std::
     return out;
 }
 
-// The unbinned fit where the cosine of every track is averaged over its own phi error delta_i (rad) = the combined bar, sqrt(h^2 + b^2) of the est n range half width and the block miss, one value per track. Two versions of the average:
-// sin(d) / d (a uniform error in -d to +d) and e^(-d^2 / 2); L_i = 1 + P A_avg cos(phi_i) s(d_i), P from NewtonP, the error 1 / sqrt(-d2 ln L). The fit range is 0 to 360 degree, so the normalization of every track is 1.
-// pdf: 2 pages, the fit page of the e^(-d^2 / 2) version and the ln L page of both. A_avg is the A of the sample (A) with its error errA. syst: the baseline syst of the sample (NAN: statistical error only), pBase: the P of
-// the plain unbinned fit of the sample the syst belongs to. The syst of a version is sqrt((syst P / pBase)^2 + (P (1 - <s>))^2): the baseline terms scale with P, plus the size of the correction the phi errors make.
-// Returns P and error of the e^(-d^2 / 2) version.
+// L_i = 1 + P A_avg cos(phi_i) s(d_i), s = sin(d)/d or e^(-d^2/2); d = sqrt(h^2 + b^2)
+// syst = sqrt((syst P / pBase)^2 + (P (1 - <s>))^2); NAN = stat only
+// 2 page pdf; returns P and error of the Gaussian version
 inline PhiPagesOut AvgCosPages(const std::vector<PhiTrackIn>& trk, const std::string& pdf, const std::string& cutText, double A, double errA, double pTrue, double syst, double pBase){
     const auto sOf = [](double d){return d > 1e-9 ? (d < TMath::Pi() ? std::sin(d) / d : 0.0) : 1.0;};
     struct Var {const char* name; std::vector<double> ci; double p = 0, err = 0, sMean = 0, lnL0 = 0, syst = 0;};
@@ -176,13 +175,11 @@ inline PhiPagesOut AvgCosPages(const std::vector<PhiTrackIn>& trk, const std::st
     std::vector<double> cnt36(36, 0.0);
     for (const PhiTrackIn& q : trk){const int j = (int)std::floor((q.ph - kBlockPhiLo) / 10.0); if (j >= 0 && j < 36) cnt36[j]++;}
     const Var& v = va[1];
-    cA.SetLogy(0); cA.SetRightMargin(0.25); cA.SetTopMargin(0.17);
+    cA.SetRightMargin(0.25); cA.SetTopMargin(0.17);
     TH1D hA("hAvgCos", "", 36, kBlockPhiLo, kBlockPhiHi);
     double yT = 0;
-    for (int j = 0; j < 36; j++){hA.SetBinContent(j + 1, cnt36[j]); hA.SetBinError(j + 1, std::sqrt(std::max(cnt36[j], 1.0))); yT = std::max(yT, cnt36[j] + std::sqrt(std::max(cnt36[j], 1.0)));}
-    hA.SetStats(0); hA.SetLineColor(CbCE()); hA.SetLineWidth(1);
-    hA.SetTitle(";#phi est n frame (degrees);Count"); hA.SetMinimum(0); hA.SetMaximum(1.1 * yT);
-    hA.Draw("HIST E");
+    for (const double c : cnt36) yT = std::max(yT, c + std::sqrt(std::max(c, 1.0)));
+    phierr::DrawCounts(hA, cnt36, yT);
     TF1 fA("fAvgCos", "[0] * (1 + [1] * [2] * [3] * cos(x * TMath::Pi() / 180))", kBlockPhiLo, kBlockPhiHi);
     fA.SetParameters(n0A, v.p, A, v.sMean); fA.SetLineColor(kBlack); fA.SetLineWidth(3); fA.Draw("same");
     TLine mA(kBlockPhiLo, n0A, kBlockPhiHi, n0A); mA.SetLineStyle(3); mA.SetLineWidth(2); mA.Draw("same");
@@ -193,8 +190,8 @@ inline PhiPagesOut AvgCosPages(const std::vector<PhiTrackIn>& trk, const std::st
     hd2.push_back(hasSyst ? Form("#bf{P = %.3f #pm %.3f (stat) #pm %.3f (syst)}, pull %+.1f, mean e^{#minus#delta#phi^{2} / 2} = %.4f", v.p, v.err, v.syst, pull, v.sMean)
                                       : Form("#bf{P = %.3f #pm %.3f (stat)}, pull %+.1f, mean e^{#minus#delta#phi^{2} / 2} = %.4f", v.p, v.err, pull, v.sMean));
     phierr::Header(cA, tA, hd2);
-    TPaveText bxA(0.76, 0.58, 0.995, 0.83, "NDC"); bxA.SetFillColor(0); bxA.SetBorderSize(1); bxA.SetTextAlign(12); bxA.SetTextSize(0.026);
-    bxA.AddText("#bf{Fit results}"); bxA.AddText(Form("Entries  %.0f", nAll)); bxA.AddText(Form("N0 (mean per bin)  %.1f", n0A)); bxA.AddText(Form("P  %.4f #pm %.4f (stat)", v.p, v.err));
+    TPaveText bxA(0.76, 0.58, 0.995, 0.83, "NDC"); phierr::StartFitBox(bxA);
+    bxA.AddText(Form("Entries  %.0f", nAll)); bxA.AddText(Form("N0 (mean per bin)  %.1f", n0A)); bxA.AddText(Form("P  %.4f #pm %.4f (stat)", v.p, v.err));
     if (hasSyst) bxA.AddText(Form("syst  %.4f (with #delta#phi_{i})", v.syst));
     bxA.AddText(Form("A  %.4f #pm %.4f", A, errA)); bxA.AddText(Form("<e^{#minus#delta#phi^{2} / 2}>  %.4f", v.sMean));
     bxA.Draw();

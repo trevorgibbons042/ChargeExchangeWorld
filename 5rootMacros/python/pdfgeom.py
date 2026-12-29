@@ -1,17 +1,11 @@
-"""Reads what a ROOT pdf draws straight from its page content, so crop_pdfs.py needs no ghostscript render.
+"""Reads what a ROOT pdf draws from its page content, for crop_pdfs.py.
 
-page_prims(page) walks the content stream (q Q cm re m l c h S s f F f* B B* b b* n W, BT ET Tf Tm Td Tj TJ, rg RG g G) and returns the painted things in page
-user space (the unrotated pdf coordinates), in drawing order:
-  ("seg",  i, (x0, y0), (x1, y1), rgb)        one stroked line piece
-  ("fill", i, (xmin, ymin, xmax, ymax), rgb)  a filled path, as its bounding box
-  ("text", i, (xmin, ymin, xmax, ymax), rgb)  a string, the box from the font size and the Helvetica widths
-Clip rectangles (re W n, the canvas clip ROOT sets before each text) cut the boxes. A white fill is kept as ("blank", ...) (the white inside of a legend or stats box), a white stroke or text is dropped.
-Callers that look for what is visible skip "blank". The same page the old ghostscript render showed gives the same boxes, up to the glyph widths of the text.
+page_prims returns (kind, i, points or bbox, rgb), kind in seg, fill, text, blank (white fill).
 """
 import re
 
 TOKEN = re.compile(rb"\((?:\\.|[^\\()])*\)|\[|\]|/[^\s/\[\]()<>]*|[-+]?(?:\d+\.?\d*|\.\d+)|[A-Za-z*'\"]+", re.S)
-# Helvetica advance widths per 1000 em for the ASCII 32 to 126 (the afm values): Times, ROOT's other font, is a little narrower, so a box is never too small
+# Helvetica widths per 1000 em, ASCII 32-126 (Times is narrower, so boxes are never too small)
 WIDTHS = [278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278] + [556] * 10 + [278, 278, 584, 584, 584, 556, 1015,
           667, 667, 722, 722, 667, 611, 778, 722, 278, 500, 667, 556, 833, 722, 778, 667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611,
           278, 278, 278, 469, 556, 333, 556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500, 222, 833, 556, 556, 556, 556, 333, 500, 278,
@@ -20,7 +14,7 @@ ESCAPE = re.compile(rb"\\([0-7]{1,3}|.)", re.S)
 
 
 def string_em(tok):
-    """Width in em of a pdf string token like (abc\\(d), from the table above, 556 for anything outside ASCII."""
+    """Width in em of a pdf string token like (abc\\(d), 556 for non-ASCII."""
     body = ESCAPE.sub(lambda m: bytes([int(m.group(1), 8)]) if m.group(1)[:1].isdigit() else m.group(1), tok[1:-1])
     return sum(WIDTHS[b - 32] if 32 <= b <= 126 else 556 for b in body) / 1000.0
 
@@ -53,6 +47,10 @@ def _clip(b, c):
     return r if r[0] <= r[2] and r[1] <= r[3] else None
 
 
+def _path_box(path):
+    return _box([p for sp in path for p in sp])
+
+
 def content_data(page):
     c = page["/Contents"].get_object()
     if hasattr(c, "get_data"):
@@ -76,7 +74,7 @@ def page_prims(page):
         nonlocal n
         n += 1
         if do_fill and path:
-            b = _clip(_box([p for sp in path for p in sp]), clip)
+            b = _clip(_path_box(path), clip)
             if b:
                 prims.append(("blank" if _is_white(fill) else "fill", n, b, fill))
         if do_stroke and not _is_white(stroke):
@@ -143,7 +141,7 @@ def page_prims(page):
             path = []
         elif op == "n":
             if pending_clip and path:
-                clip = _clip(_box([p for sp in path for p in sp]), clip) or (0, 0, 0, 0)
+                clip = _clip(_path_box(path), clip) or (0, 0, 0, 0)
             pending_clip = False
             path = []
         elif op in ("W", "W*"):

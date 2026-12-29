@@ -12,11 +12,9 @@
 #include "../FitCore.h"
 #include "../TreeColumns.h"
 
-// The phi miss of the block fit (block minus physics list, degrees, wrapped to +-180) in bins of the physics list theta, for the CE recon tracks of 8_megaCutTube.
-// Run in a run folder, with 5rootMacros/ copied in (debug/ included): root -l -b -q 'debug/PhiMissByTheta.cpp'
-// Sample: the CE recon tracks (evClass 0) of 8_megaCutTube as PickTubeEvents.cpp selects them but with no minimum on the hits: KE 90%, block theta 0 to 1 degree, no other hit on the track's own planes, at least nAdditionalTrackers + 3 planes (MegaTubeMinPlanes, FitCore.h), tube radius at most kMegaTubeMax.
-// Bins: the physics list theta (CEThetaNeu, degrees, neutron frame) in kBinDeg wide bins from 0 to 1 degree.
-// Writes phi_miss_by_theta.csv: theta_lo_deg,theta_hi_deg,N,phi_rms_deg,phi_half68_deg,theta_half68_deg (half68 = (q84 - q16) / 2).
+// Block phi miss vs physics list theta, CE recon tracks of 8_megaCutTube (no hit minimum)
+// Run: root -l -b -q 'debug/PhiMissByTheta.cpp'; writes phi_miss_by_theta.csv (deg)
+// half68 = (q84 - q16) / 2
 void PhiMissByTheta(){
     constexpr double kBinDeg = 0.05;
     constexpr int kBins = 20;

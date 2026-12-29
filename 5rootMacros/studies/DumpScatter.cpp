@@ -15,13 +15,9 @@
 #include "FitCore.h"
 #include "TreeColumns.h"
 
-// How many CE protons of 8_megaCutTube scattered, from the truth particle list of the CE events (ParticleInfo of cuts/cut_CE.root), no resim.
-// One row per track of 8_megaCutTube (every evClass, only events with a carbon CE, matched by fEvent to ChargeExchange_values), with
-//   nChild   the CE proton's children that are not electrons or photons (a hadronic interaction of the CE proton; ionisation electrons do not count)
-//   kinkMrad the largest angle between two consecutive segments of the CE proton's truth path (creation point, then its tracker plane crossings), in mrad
-// A CE proton counts as scattered when it has such a child or a kink above KINK_MRAD (env, default 5).
-// Run in a run folder, the macro by its path: root -l -b -q /path/to/5rootMacros/DumpScatter.cpp
-// Writes scatter_tracks.csv (fEvent,evClass,nChild,kinkMrad,dphi_deg,dtheta_deg: block fit minus physics list,miss_deg: the opening angle, thetaBlock_deg and thetaPhys_deg: the block fit and the physics list theta) and prints why the bad tracks (miss above BAD_SIGMA, default 3, times the normal miss) are bad: no CE hit in the fit, hits of other particles, a hadronic child or kink of the CE proton, or none of these.
+// Why do 8_megaCutTube tracks miss: scattering of the CE proton? (truth, cuts/cut_CE.root)
+// Scattered: hadronic child or kink > KINK_MRAD (env, 5); bad: miss > BAD_SIGMA (env, 3) sigma
+// Writes scatter_tracks.csv; run: root -l -b -q /path/to/5rootMacros/DumpScatter.cpp
 void DumpScatter(){
     const auto s = ReadSettings();
     const double beamKE = s.at("BeamKE");
@@ -39,7 +35,7 @@ void DumpScatter(){
     for (size_t i = 0; i < pi[0].size(); i++) if (ceRow.count((long long)pi[0][i])) piByEvent[(long long)pi[0][i]].push_back(i);
 
     // per CE event: children of the CE proton and the kink of its path
-    struct Truth {int nChild = 0; double kink = NAN, mcsDev = NAN; bool found = false;}; // mcsDev: angle (deg) between the CE proton's direction at the CE and the straight line through all its tracker crossings (multiple scattering and any scatter on the way)
+    struct Truth {int nChild = 0; double kink = NAN, mcsDev = NAN; bool found = false;}; // mcsDev: angle (deg) between CE direction and the line through its tracker crossings
     std::map<long long, Truth> truth;
     for (const auto& kv : piByEvent){
         const long long ev = kv.first;
@@ -67,7 +63,7 @@ void DumpScatter(){
                 kmax = std::max(kmax, std::acos(std::max(-1.0, std::min(1.0, c))) * 1000.0);
             }
             if (cross.size() >= 3) tr.kink = kmax;
-            if (cross.size() >= 2){ // least squares line x(z), y(z) through every crossing, against the direction the proton left the CE with (lab theta, phi of ChargeExchange_values)
+            if (cross.size() >= 2){ // line through all crossings vs the CE lab direction
                 const size_t n = cross.size(); double mz = 0, mx = 0, my = 0;
                 for (const auto& c : cross){mz += c.second[2]; mx += c.second[0]; my += c.second[1];}
                 mz /= n; mx /= n; my /= n;
@@ -117,7 +113,7 @@ void DumpScatter(){
         if (!std::isfinite(dph) || !std::isfinite(dth)) continue;
         const double dphT = dph * M_PI / 180.0 * std::sin(tp * M_PI / 180.0) * 180.0 / M_PI; // the phi miss as an angle on the sphere
         const double miss = std::sqrt(dth * dth + dphT * dphT); // opening angle between the block fit direction and the physics list direction, degrees
-        // the neutron direction the block fit is measured against (the tube centre seen from the origin, as F9 does) against the true neutron direction: it moves the miss without the proton doing anything
+        // moves of the est neutron direction vs truth change the miss without any proton scatter
         const double ex = 0.5 * (a[4][i] + a[7][i]), ey = 0.5 * (a[5][i] + a[8][i]), ez = 0.5 * (a[6][i] + a[9][i]);
         const double tx = ce[6][cr->second], ty = ce[7][cr->second], tz = ce[8][cr->second];
         const double ne = std::sqrt(ex * ex + ey * ey + ez * ez), nt = std::sqrt(tx * tx + ty * ty + tz * tz);
@@ -127,12 +123,12 @@ void DumpScatter(){
         if (cl == 0) missCE.push_back(miss);
     }
     fclose(f);
-    // a normal miss: 1 sigma Gaussian of peak of the opening angle of the CE only tracks (a one sided quantity, so the MAD of the distribution about 0 is used); bad = beyond BAD_SIGMA (env, default 3) times it
+    // bad = miss beyond BAD_SIGMA times the 1 sigma normal miss of CE only tracks
     double scale = NAN;
-    if (missCE.size() >= 25){std::sort(missCE.begin(), missCE.end()); scale = missCE[missCE.size() / 2] / 1.1774;} // the opening angle of a 2D Gaussian is Rayleigh distributed, median = 1.1774 sigma, so this is the sigma of the Gaussian core (tails do not move a median)
+    if (missCE.size() >= 25){std::sort(missCE.begin(), missCE.end()); scale = missCE[missCE.size() / 2] / 1.1774;} // 2D Gaussian opening angle is Rayleigh: sigma = median / 1.1774
     const char* bs = gSystem->Getenv("BAD_SIGMA");
     const double badSigma = bs && *bs ? atof(bs) : 3.0, badCut = badSigma * scale;
-    // causes, in this order: 2 no CE hit in the fit, 1 hits of other particles in the fit, then evClass 0 with a hadronic child of the CE proton, with a kink only, with neither
+    // causes in order: no CE hit, other hits, then CE only: hadronic child, kink, neither
     const char* cause[5] = {"no CE hit in the fit (evClass 2)", "CE + other particle hits in the fit (evClass 1)", "CE only, hadronic child of the CE proton", "CE only, kink only (no child)", "CE only, neither (tracker resolution, multiple scattering)"};
     long long nAll[5] = {0, 0, 0, 0, 0}, nBad[5] = {0, 0, 0, 0, 0};
     for (const Rec& r : recs){

@@ -13,35 +13,25 @@
 #include <string>
 #include <vector>
 
-// Tracker misalignment, run inside ReconAngleAll.cpp (the track finding and the block fit are shared with it).
-//
-// For seed s = 1..nSeed, every tracker plane k (the plane of StackZ(settings).planeZ nearest to the hit) gets one offset vector, offsetMm times an isotropic random unit vector
-// (TRandom3 seeded from s and k, so a rerun gives the same numbers). The sim is the truth and sits at the nominal planes; the reconstruction believes plane k is at nominal + d_k, so d_k is ADDED to
-// the block position of every hit on that plane (xD += dx, yD += dy, zD += dz) and the track is refitted with the same weighted block LineFit. The hit set and trackNo of a track are the nominal ones.
-// The sign of the offset does not matter for the RMS, since the random vector is isotropic.
-//
-// ReconAngleAll writes cuts/misalign_tracks.root, tree Misalign, one row per track and seed, key (fEvent, trackNo) = the key of AnglesRaw (cuts/cut_angles_all.root) plus seed;
-//   thetaDeg, phiDeg: the nominal block fit direction (degrees, phi in [0, 360)); dThetaDeg = theta(misaligned) - theta(nominal), dPhiDeg = phi(misaligned) - phi(nominal) wrapped to [-180, 180].
-// WriteSummary then writes plots/11_errorBudget/misalignment.csv (item,quantity,value,error,note) and misalignment.pdf. No cut is applied.
-//
-// On with ANA_MISALIGN_NSEED=<n> (default 0 = off), offset ANA_MISALIGN_MM=<mm> (default 1.0).
-// Functions only, no namespace-scope globals with initializers (they break the ACLiC load, see CLAUDE.md).
+// Tracker misalignment inside ReconAngleAll.cpp: offset plane k by d_k per seed, refit
+// d_k (offsetMm x random unit vector, seeded) is ADDED to block positions; hit sets unchanged
+// Writes cuts/misalign_tracks.root and plots/11_errorBudget/misalignment.{csv,pdf}
 
 namespace misalign {
 
-// ANA_MISALIGN_ZSCALE (default 1.0) multiplies the z component of every plane offset: 1 = isotropic 3D offset, 0 = xy only offsets (the random draws are the same, only dz is scaled).
-// Branches dThetaNDeg, dPhiNDeg of the Misalign tree: the same shift in the est neutron frame (RelToDir, as thetaRelND, phiRelND of AnglesRaw), NaN when the track has no est neutron (no block hit).
+// ANA_MISALIGN_ZSCALE (default 1.0) scales the z component: 0 = xy only offsets
+// dThetaNDeg, dPhiNDeg: shift in est neutron frame, NaN without est neutron
 struct Config {int nSeed; double offsetMm; double zScale;};
 static Config ReadConfig(){
     Config c{0, 1.0, 1.0};
-    if (std::getenv("ANA_MISALIGN_NSEED")) c.nSeed = std::max(0, std::atoi(std::getenv("ANA_MISALIGN_NSEED")));
-    if (std::getenv("ANA_MISALIGN_MM")) c.offsetMm = std::atof(std::getenv("ANA_MISALIGN_MM"));
-    if (std::getenv("ANA_MISALIGN_ZSCALE")) c.zScale = std::atof(std::getenv("ANA_MISALIGN_ZSCALE"));
+    if (const char* e = std::getenv("ANA_MISALIGN_NSEED")) c.nSeed = std::max(0, std::atoi(e));
+    if (const char* e = std::getenv("ANA_MISALIGN_MM")) c.offsetMm = std::atof(e);
+    if (const char* e = std::getenv("ANA_MISALIGN_ZSCALE")) c.zScale = std::atof(e);
     return c;
 }
 
-// one offset vector (mm) per seed (index 1..nSeed) and plane, 3 numbers each; the z number is multiplied by zScale.
-// salt (default 0 = the tracker planes) changes the draws: the carbon blocks use their own salt, so a block offset is not the offset of the plane with the same index. The same offsetMm and zScale apply to the blocks.
+// one offset vector (mm) per seed (1..nSeed) and plane; z scaled by zScale
+// salt changes the draws (carbon blocks use their own)
 static std::vector<std::vector<double>> MakeOffsets(int nSeed, double offsetMm, std::size_t nPl, double zScale = 1.0, unsigned salt = 0){
     std::vector<std::vector<double>> off(nSeed + 1, std::vector<double>(3 * nPl, 0.0));
     for (int s = 1; s <= nSeed; s++) for (std::size_t k = 0; k < nPl; k++) {
@@ -72,7 +62,7 @@ static std::size_t BinOf(double thDeg){
 }
 static std::size_t NBinsTot(){return ThetaEdges().size();}
 
-// per seed and bin (index (seed - 1) * NBinsTot() + b) the count and the sums of dTheta and dPhi (deg) and their squares
+// per seed and bin: count, sums and squared sums of dTheta, dPhi (deg)
 struct Acc {
     std::vector<double> n, sT, qT, sP, qP;
     void init(std::size_t size){n.assign(size, 0.0); sT = qT = sP = qP = n;}
@@ -83,10 +73,10 @@ struct Acc {
 // what one shard collects over a group of raw files, merged into one of the run after the group
 struct Totals {
     Acc acc; TH1D hdT, hdP;
-    double maxZeroDiff = 0.0; // the largest |d| of the self check: the same refit with the offset 0 against the nominal fit
+    double maxZeroDiff = 0.0; // self check: largest |d| of the zero-offset refit
     double maxAbsD = 0.0;     // the largest |dTheta|, |dPhi| of the run (for the offsetMm = 0 check)
     long long nTracks = 0, nEvents = 0;
-    long long nRowsFilled = 0, nRowsBadFit = 0; // Misalign rows written: with a finite refit, and with a refit that failed (dTheta, dPhi NaN, the row is still written so the (fEvent, trackNo, seed) join is complete)
+    long long nRowsFilled = 0, nRowsBadFit = 0; // rows written: finite refit, and failed (NaN, still written so the join is complete)
     Totals(int nSeed) : hdT("hdT", "", 400, -0.5, 0.5), hdP("hdP", "", 360, -180, 180) {
         acc.init((std::size_t)nSeed * NBinsTot());
         hdT.SetDirectory(nullptr); hdP.SetDirectory(nullptr);
@@ -98,7 +88,7 @@ struct Totals {
     }
 };
 
-// statistics per bin (pooled over seeds, the error is the spread of the per-seed values across seeds), self check, csv and pdf
+// statistics per bin (error = spread across seeds), self check, csv and pdf
 static void WriteSummary(Totals& tot, int nSeed, double offsetMm){
     const std::vector<double>& edges = ThetaEdges();
     const std::size_t nBinsTot = NBinsTot();
@@ -128,14 +118,15 @@ static void WriteSummary(Totals& tot, int nSeed, double offsetMm){
     // self check: the refit with the offset scaled by 0 must give the nominal angles exactly
     const bool zeroOk = tot.nTracks > 0 && (tot.maxZeroDiff == 0.0) && (offsetMm != 0.0 || tot.maxAbsD == 0.0);
     printf("SELFCHECK offset 0 refit: max |d angle| = %g rad, run max |dTheta|,|dPhi| = %g deg (offsetMm %g): %s\n", tot.maxZeroDiff, tot.maxAbsD, offsetMm, zeroOk ? "PASS" : "FAIL");
-    printf(">>> Misalign rows: %lld finite, %lld with a failed refit (NaN shifts, written so the join is complete), expected %lld = tracks x seeds\n", tot.nRowsFilled, tot.nRowsBadFit, tot.nTracks * (long long)nSeed);
-    { // round 4 B7: the join is complete only when every track x seed row was written once; a mismatch is printed loudly (the Misalign tree is written fresh per run, so a duplicate can only come from a double count here)
-        const long long nExp = tot.nTracks * (long long)nSeed, nGot = tot.nRowsFilled + tot.nRowsBadFit;
+    const long long nExp = tot.nTracks * (long long)nSeed;
+    printf(">>> Misalign rows: %lld finite, %lld with a failed refit (NaN shifts, written so the join is complete), expected %lld = tracks x seeds\n", tot.nRowsFilled, tot.nRowsBadFit, nExp);
+    { // check every track x seed row was written exactly once
+        const long long nGot = tot.nRowsFilled + tot.nRowsBadFit;
         printf(">>> Misalign join check: written %lld, expected %lld: %s (badFit branch = 1 marks the %lld failed refits)\n", nGot, nExp, nGot == nExp ? "PASS" : "FAIL, join overfilled or rows missing", tot.nRowsBadFit);
     }
     printf(">>> Misalign no cuts, offset %g mm, %d seeds, %lld tracks (%lld events): RMS dTheta = %.5g +- %.2g deg, RMS dPhi = %.5g +- %.2g deg (mean %.3g, %.3g)\n",
            offsetMm, nSeed, tot.nTracks, tot.nEvents, st[0].rmsT, st[0].eRmsT, st[0].rmsP, st[0].eRmsP, st[0].meanT, st[0].meanP);
-    // linearity: the small angle shift scales with the offset, so rms dTheta / offsetMm must be the same at 0.05, 0.2 and 1.0 mm (compare these lines of the runs; ANA_MISALIGN_ZSCALE gives the z share)
+    // linearity check: rms dTheta / offsetMm should match across offsets
     if (offsetMm > 0.0) printf(">>> Misalign linearity: offset %g mm, rms dTheta / offset = %.5g deg/mm, rms dPhi / offset = %.5g deg/mm (%d seeds; compare runs at 0.05, 0.2, 1.0 mm)\n",
                                offsetMm, st[0].rmsT / offsetMm, st[0].rmsP / offsetMm, nSeed);
 
@@ -167,12 +158,13 @@ static void WriteSummary(Totals& tot, int nSeed, double offsetMm){
     TCanvas c("cMis", "misalignment", 1200, 900);
     c.Divide(2, 2);
     char title[256];
-    c.cd(1); gPad->SetLogy();
-    std::snprintf(title, sizeof title, "d#theta, no cuts, %g mm offset, %d seeds;#theta_{mis} - #theta_{nom} (deg);tracks x seeds", offsetMm, nSeed);
-    tot.hdT.SetTitle(title); tot.hdT.Draw("hist");
-    c.cd(2); gPad->SetLogy();
-    std::snprintf(title, sizeof title, "d#phi, no cuts, %g mm offset, %d seeds;#phi_{mis} - #phi_{nom} (deg);tracks x seeds", offsetMm, nSeed);
-    tot.hdP.SetTitle(title); tot.hdP.Draw("hist");
+    auto shiftPad = [&](int pad, TH1D& h, const char* a){ // a: theta or phi
+        c.cd(pad); gPad->SetLogy();
+        std::snprintf(title, sizeof title, "d#%s, no cuts, %g mm offset, %d seeds;#%s_{mis} - #%s_{nom} (deg);tracks x seeds", a, offsetMm, nSeed, a, a);
+        h.SetTitle(title); h.Draw("hist");
+    };
+    shiftPad(1, tot.hdT, "theta");
+    shiftPad(2, tot.hdP, "phi");
     TGraphErrors gT, gP;
     for (std::size_t b = 1; b < nBinsTot; b++) {
         if (st[b].n <= 0) continue;
@@ -181,12 +173,13 @@ static void WriteSummary(Totals& tot, int nSeed, double offsetMm){
         gT.SetPoint(a, cx, st[b].rmsT); gT.SetPointError(a, ex, st[b].eRmsT);
         gP.SetPoint(a, cx, st[b].rmsP); gP.SetPointError(a, ex, st[b].eRmsP);
     }
-    c.cd(3);
-    std::snprintf(title, sizeof title, "RMS d#theta vs #theta, no cuts, %g mm offset;#theta_{nom} (deg);RMS d#theta (deg)", offsetMm);
-    gT.SetTitle(title); gT.SetMarkerStyle(20); gT.Draw("AP");
-    c.cd(4);
-    std::snprintf(title, sizeof title, "RMS d#phi vs #theta, no cuts, %g mm offset;#theta_{nom} (deg);RMS d#phi (deg)", offsetMm);
-    gP.SetTitle(title); gP.SetMarkerStyle(20); gP.Draw("AP");
+    auto rmsPad = [&](int pad, TGraphErrors& g, const char* a){
+        c.cd(pad);
+        std::snprintf(title, sizeof title, "RMS d#%s vs #theta, no cuts, %g mm offset;#theta_{nom} (deg);RMS d#%s (deg)", a, offsetMm, a);
+        g.SetTitle(title); g.SetMarkerStyle(20); g.Draw("AP");
+    };
+    rmsPad(3, gT, "theta");
+    rmsPad(4, gP, "phi");
     c.SaveAs("plots/11_errorBudget/misalignment.pdf");
     printf(">>> Misalign wrote cuts/misalign_tracks.root (Misalign), plots/11_errorBudget/misalignment.csv and .pdf\n");
 }

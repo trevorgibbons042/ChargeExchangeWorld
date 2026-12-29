@@ -1,8 +1,6 @@
-// Applies the BDT of TmvaTrain.cpp (dataset/weights/SigBkg_BDT.weights.xml) to every row of AnglesRaw and writes the score to a small tree TMVAScores:
-// BDT only: row r of the tree is row r of AnglesRaw (F9_PlotReconNew.cpp meets them on the entry number). Every row is scored; a NaN input goes in as kTmvaMissing (-999, TmvaVars.h) like in TmvaSplit.cpp. The AnglesRaw tree itself is not copied. The rows of TMVAScores are in the order of AnglesRaw.
-// Run in the run folder (build/root/<run>/): root -l -b -q 'TmvaApply.cpp("cuts/cut_angles_all.root", "cuts/tmva_scores.root")'
-// Multithreaded: NThreads() workers (FitCore.h), each scores its own slice of the rows with its own TMVA::Reader and its own open file (a TTree and a Reader are not shared between threads).
-// Adapted from TMVA_apply_for_Grace.C: no std::filesystem (cling on the cluster), the variables come from TmvaVars.h, no CopyTree of the input.
+// Applies the TmvaTrain.cpp BDT to every row of AnglesRaw; writes TMVAScores in the same row order
+// (row r = AnglesRaw entry r; NaN inputs go in as kTmvaMissing). Multithreaded.
+// Run in build/root/<run>/: root -l -b -q 'TmvaApply.cpp("cuts/cut_angles_all.root", "cuts/tmva_scores.root")'
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -22,6 +20,52 @@
 #include "TmvaVars.h"
 #include "CutFiles.h"
 
+namespace tmvaapply {
+// one slice [lo, hi) per worker; Readers keep float addresses, so slices are never moved
+struct Slice {
+    Long64_t lo = 0, hi = 0;
+    std::vector<Float_t> in;
+    TMVA::Reader* reader = nullptr;
+    std::vector<Double_t> bdt;
+};
+}
+
+static void ScoreSlice(tmvaapply::Slice& s, const char* input, const std::vector<TmvaVar>& vars){
+    TFile in(input);
+    TTree* raw = (TTree*)in.Get("AnglesRaw");
+    // branches keep their own type, the reader takes floats
+    std::vector<Double_t> asDouble(vars.size(), 0.0);
+    std::vector<Int_t> asInt(vars.size(), 0);
+    raw->SetBranchStatus("*", 0);
+    for (std::size_t i = 0; i < vars.size(); i++){
+        raw->SetBranchStatus(vars[i].name.c_str(), 1);
+        if (vars[i].type == 'D') raw->SetBranchAddress(vars[i].name.c_str(), &asDouble[i]);
+        else raw->SetBranchAddress(vars[i].name.c_str(), &asInt[i]);
+    }
+    s.bdt.reserve((std::size_t)(s.hi - s.lo));
+    for (Long64_t e = s.lo; e < s.hi; e++){
+        raw->GetEntry(e);
+        for (std::size_t i = 0; i < vars.size(); i++) s.in[i] = (Float_t)TmvaValue(vars[i].type == 'D' ? asDouble[i] : (double)asInt[i]);
+        s.bdt.push_back(s.reader->EvaluateMVA("BDT"));
+    }
+}
+
+// slices are filled in order, so rows keep the AnglesRaw order
+static void WriteScores(const std::vector<tmvaapply::Slice>& slices, const char* output){
+    TFile outFile(output, "RECREATE", "", 106); // zlib level 6 like the sim output (7run.cc)
+    TTree scores("TMVAScores", "BDT score of every row of AnglesRaw");
+    Double_t bdt = 0;
+    scores.Branch("BDT", &bdt);
+    for (const auto& s : slices){
+        for (std::size_t r = 0; r < s.bdt.size(); r++){
+            bdt = s.bdt[r];
+            scores.Fill();
+        }
+    }
+    scores.Write();
+    outFile.Close();
+}
+
 void TmvaApply(const char* input = "cuts/cut_angles_all.root", const char* output = "cuts/tmva_scores.root"){
     const auto t0 = std::chrono::steady_clock::now();
     const char* weights = "dataset/weights/SigBkg_BDT.weights.xml";
@@ -40,18 +84,11 @@ void TmvaApply(const char* input = "cuts/cut_angles_all.root", const char* outpu
 
     ROOT::EnableThreadSafety();
     TMVA::Tools::Instance();
-    // one slice of the rows per worker: [lo, hi), its own float inputs and Reader (the Reader keeps the addresses of the floats, so the slices are made before and never moved) and its own results
-    struct Slice {
-        Long64_t lo = 0, hi = 0;
-        std::vector<Float_t> in;
-        TMVA::Reader* reader = nullptr;
-        std::vector<Double_t> bdt;
-    };
     const unsigned nWork = (unsigned)std::max<Long64_t>(1, std::min<Long64_t>((Long64_t)NThreads(), n / 1000 + 1));
-    std::vector<Slice> slices(nWork);
-    // the Readers are made one after the other, BookMVA is not safe to run on several threads at once
+    std::vector<tmvaapply::Slice> slices(nWork);
+    // BookMVA is not thread safe: book the Readers one after another
     for (unsigned k = 0; k < nWork; k++){
-        Slice& s = slices[k];
+        tmvaapply::Slice& s = slices[k];
         s.lo = n * k / nWork; s.hi = n * (k + 1) / nWork;
         s.in.assign(vars.size(), 0.f);
         s.reader = new TMVA::Reader("!Color:!Silent");
@@ -61,44 +98,10 @@ void TmvaApply(const char* input = "cuts/cut_angles_all.root", const char* outpu
     std::cout << "==> " << nWork << " threads scoring " << n << " rows" << std::endl;
 
     std::vector<std::thread> pool;
-    for (unsigned k = 0; k < nWork; k++){
-        pool.emplace_back([&, k]{
-            Slice& s = slices[k];
-            TFile in(input);
-            TTree* raw = (TTree*)in.Get("AnglesRaw");
-            // the branches keep their own type, the reader takes floats
-            std::vector<Double_t> asDouble(vars.size(), 0.0);
-            std::vector<Int_t> asInt(vars.size(), 0);
-            raw->SetBranchStatus("*", 0);
-            for (std::size_t i = 0; i < vars.size(); i++){
-                raw->SetBranchStatus(vars[i].name.c_str(), 1);
-                if (vars[i].type == 'D') raw->SetBranchAddress(vars[i].name.c_str(), &asDouble[i]);
-                else raw->SetBranchAddress(vars[i].name.c_str(), &asInt[i]);
-            }
-            const std::size_t rows = (std::size_t)(s.hi - s.lo);
-            s.bdt.reserve(rows);
-            for (Long64_t e = s.lo; e < s.hi; e++){
-                raw->GetEntry(e);
-                for (std::size_t i = 0; i < vars.size(); i++) s.in[i] = (Float_t)TmvaValue(vars[i].type == 'D' ? asDouble[i] : (double)asInt[i]); // NaN becomes kTmvaMissing like in TmvaSplit.cpp
-                s.bdt.push_back(s.reader->EvaluateMVA("BDT"));
-            }
-        });
-    }
+    for (unsigned k = 0; k < nWork; k++) pool.emplace_back([&, k]{ScoreSlice(slices[k], input, vars);});
     for (auto& t : pool) t.join();
     for (auto& s : slices){delete s.reader; s.reader = nullptr;}
 
-    // the small output tree is filled here, one slice after the other, so its rows are in the order of AnglesRaw
-    TFile outFile(output, "RECREATE", "", 106); // zlib level 6 like the sim output (7run.cc)
-    TTree scores("TMVAScores", "BDT score of every row of AnglesRaw");
-    Double_t bdt = 0;
-    scores.Branch("BDT", &bdt);
-    for (const auto& s : slices){
-        for (std::size_t r = 0; r < s.bdt.size(); r++){
-            bdt = s.bdt[r];
-            scores.Fill();
-        }
-    }
-    scores.Write();
-    outFile.Close();
+    WriteScores(slices, output);
     std::cout << "==> Wrote " << n << " BDT scores to " << output << " in " << std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() << " s" << std::endl;
 }

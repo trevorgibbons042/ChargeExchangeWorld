@@ -1,4 +1,4 @@
-// temp: median theta gap (block and true position fit vs physics list) by CE block (vertex z), unscattered tracks, true theta 0.2 to 1 deg
+// median theta gap (block and true fit vs physics list) by CE block, theta 0.2 to 1 deg
 #include <TFile.h>
 #include <TTree.h>
 #include <TMath.h>

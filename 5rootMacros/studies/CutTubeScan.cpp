@@ -7,9 +7,8 @@
 #include <string>
 #include <vector>
 
-// scratch study, run in a run folder (settings.csv, cuts/cut_angles_all.root; no nSharedPlanes needed): the tubeRadius cut of 8_megaCutTube without the own plane rule, on top of the other hit rules.
-// Base: KE 90%, theta 0 to 1 degree, 3+ planes. Level: the 0.60 quantile of tubeRadius over the base tracks (the 8_megaCutTube level without the own plane rule). Writes variant,nCE,nMix,nBkg rows:
-// base (no hit rule), tube, oneTrack (nRecoEv 1), oneTrack+tube, megacut (6_megaCut: avgOne + nRecoEv 1), megacut+tube.
+// tubeRadius cut scan without the own plane rule; run in a run folder
+// writes variant,nCE,nMix,nBkg rows
 void CutTubeScan(const char* out = "tubescan.csv"){
     ROOT::EnableImplicitMT();
     double beamKE = 0;

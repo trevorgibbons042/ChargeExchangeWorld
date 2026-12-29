@@ -8,34 +8,26 @@
 
 #include "FitCore.h"
 
-// cut_angles_all.root holds one tree, AnglesRaw (every fitted proton, ReconAngleAll.cpp). The "trees" Angles and AnglesCE are views of it: the rows with
-// AngleSelection(view) set.
-// No namespace-scope globals with a runtime initializer (std::string, std::vector): ACLiC cannot load such a macro on LCRC (Failed to materialize symbols).
+// Angles and AnglesCE are views of tree AnglesRaw, selected by AngleSelection(view)
+// No namespace-scope globals with runtime initializers: ACLiC fails to load on LCRC
 static constexpr const char* kAngleTree = "AnglesRaw";
 
-// The rows of AnglesRaw a view stands for: every fitted proton for Angles, only those of a CE event (inCE) for AnglesCE.
+// Angles: all rows; AnglesCE: rows with inCE
 static std::string AngleSelection(const std::string& view){return view == "AnglesCE" ? "inCE == 1" : "1";}
-// KE branch of an energy suffix: zdcKEAll (true) or zdcKEAllD (detector), the ZDC KE sum of all particles of the event.
+// zdcKEAll (true) or zdcKEAllD (detector)
 static std::string KeVar(const std::string& sfx){return sfx.empty() ? "zdcKEAll" : "zdcKEAllD";}
 
-// The fixed cut files CutPlots.cpp (events), ReconAngleAll.cpp and CutPlots.cpp write into cuts/: each holds only the rows that pass the cut in its name, so the plot macros
-// read them as they are, with no cut string. CutPlots.cpp (events) chains them: cut_CE and cut_CEall come from the sim output, cut_ParentTracker from cut_CE.
-//   cut_CE.root            ChargeExchange_values: the carbon-block CE (CarbonCeCut, FitCore.h)         ParticleInfo: every row of the events that have one
-//   cut_CEall.root         ChargeExchange_values: every CE of the sim
-//   cut_ParentTracker.root ParticleInfo: the children of a carbon CE track that are protons at the first tracker (boundaryType == 0)
-//   (there are no cut_Plot3D*.root files: F1_2_Plot3D.cpp reads AnglesRaw with a row filter per evClass set, Plot3DCols.h)
-//   cut_events.root        Events (ReconAngleAll.cpp): one row per event, every event level value (zdcKEAll, zdcKEAllD, inCE, nChargedPlane<i>, nRecoEv, ...) and the tracker purity tally (trkClassEv, nPureCEEv, nTrueCEEv, ...), indexed on fEvent.
-//                          Not indexed and not a friend. AnglesRaw repeats the columns the macros cut on (inCE, zdcKEAll, zdcKEAllD, nChargedParticle, nRecoEv, nChargedPlane<i>, ...) on each track row, so a cut string names them directly
-//                          (AngleSelection "inCE == 1", KeVar "zdcKEAllD"); the purity tally and nHitPlane<i> are read from Events itself (EventsTree()).
+// Cut files in cuts/; rows already pass the cut in the file name
+// cut_CE, cut_CEall, cut_ParentTracker: CutPlots.cpp; cut_events (Events): ReconAngleAll.cpp
+// AnglesRaw repeats the event columns; purity tally and nHitPlane<i> are only in Events
 
-// The Events tree (cuts/cut_events.root), opened once and kept open (READ); nullptr when the file is missing (a run made before the Events tree).
+// Events tree, opened once; nullptr if the file is missing
 inline TTree* EventsTree(){
     static TFile* f = TFile::Open("cuts/cut_events.root", "READ");
     return f && !f->IsZombie() ? (TTree*)f->Get("Events") : nullptr;
 }
 
-// The tree of a cut file, opened once and kept open (READ); nullptr with an Error if the file or tree is missing. AnglesRaw carries the event columns itself (ReconAngleAll.cpp), there is no friend:
-// the old Events friend indexed on fEvent broke above about 44.7M events (ROOT writes at most 1 GB per object) and cost 0.9 GB of RAM per RDataFrame slot.
+// Tree of a cut file, opened once; nullptr with an Error if missing. No friends
 inline TTree* OpenCut(const std::string& file, const std::string& tree){
     static std::map<std::string, TFile*> files;
     TFile*& f = files[file];
