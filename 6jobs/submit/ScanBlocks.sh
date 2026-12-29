@@ -56,7 +56,7 @@ for es in $ENERGIES; do
         if [ -n "$FULL" ]; then
             # FULL=1: one job per run does the sim and then the whole analysis chain (pbs/Full.pbs)
             folder=$(awk '/^\/output\/folder /{print $2}' "$TPL")
-            qsub -N "Full_${e}GeV_${n}block" $QSUBOPTS -v MAC="$mac",RUN="${folder}_${UNIT}/${e}GeV/${n}block"${DEST:+,DEST="$DEST"} ${FULLPBS:-Full.pbs}
+            qsub -N "Full_${e}GeV_${n}block" $QSUBOPTS -v MAC="$mac",RUN="${folder}_${UNIT}/${e}GeV/${n}block"${DEST:+,DEST="$DEST"} ${FULLPBS:-pbs/Full.pbs}
         else
             bash submit/Run.sh "$mac"
         fi

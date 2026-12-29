@@ -5,7 +5,7 @@
 # Usage: bash submit/ScanThickness.sh 0.1 0.2 0.3 ... 1.1   (the first thickness now, the others one after the other)
 # Extra trackers per block count: 12 planes on 1 to 4 and 6 blocks, 10 on 5 (2 n planes of the stack + nAdditionalTrackers per gap, FitCore.h StackZ).
 # Environment: TEMPLATE (macro in 3mac, default run_100m.mac), DEST (default /lcrc/group/eic/data/NPol/0.00000_Trevor), ENERGIES, COUNTS, ADDTRK override the defaults. PREV is set by the waiting job to the
-# batch before: its 12 moved runs are checked first (plots/11_errorBudget/P_result.csv at DEST) and the missing ones are printed.
+# batch before: its 12 moved runs are checked first (plots/11_errorBudget/csv/P_result.csv at DEST) and the missing ones are printed.
 cd "$(dirname "$0")/.." || exit 1
 SCAN_DIR=$PWD
 T=$1; shift
@@ -21,7 +21,7 @@ FOLDER=$(awk '/^\/output\/folder /{print $2}' "$TPL")
 if [ -n "$PREV" ]; then
     missing=0
     for es in $ENERGIES; do for n in $COUNTS; do
-        f="$DEST/${FOLDER}_${PREV}m/${es%%:*}GeV/${n}block/plots/11_errorBudget/P_result.csv"
+        f="$DEST/${FOLDER}_${PREV}m/${es%%:*}GeV/${n}block/plots/11_errorBudget/csv/P_result.csv"
         [ -f "$f" ] || { echo "!!! MISSING $f"; missing=$((missing + 1)); }
     done; done
     echo ">>> batch ${PREV} m: $missing of $(echo $ENERGIES | wc -w)x$(echo $COUNTS | wc -w) runs missing at $DEST"
